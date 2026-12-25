@@ -698,7 +698,19 @@ async function callAIBase(payload) {
         continue // Try next model
       }
 
-      const text = responseBody.candidates[0].content.parts[0].text
+      const parts = responseBody.candidates[0].content?.parts || []
+      const nonThoughtParts = parts.filter((p) => !p.thought && typeof p.text === 'string' && p.text.trim())
+      let text = (nonThoughtParts.length > 0 ? nonThoughtParts : parts)
+        .map((p) => (typeof p.text === 'string' ? p.text : ''))
+        .join('\n')
+        .trim()
+
+      // Guardrail: strip leaked inline draft/reasoning preambles if emitted by Gemma models
+      const finalMarkerMatch = text.match(/(?:^|\n)\s*\*{0,2}(?:Final\s+Final\s+Version|Final\s+Polish|Final\s+Version|Final\s+Response|Final\s+Answer)\*{0,2}\s*:\s*([\s\S]+)$/i)
+      if (finalMarkerMatch && finalMarkerMatch[1]?.trim() && !text.trim().startsWith('{')) {
+        text = finalMarkerMatch[1].trim()
+      }
+
       if (!text) {
         console.error(`[AI] Model ${model} returned empty text:`, JSON.stringify(responseBody))
         lastError = new Error(`Model ${model} returned empty text`)
@@ -842,7 +854,7 @@ async function callAIText(systemPrompt, userPrompt) {
     ],
     generationConfig: {
       temperature: 0.7,
-      maxOutputTokens: 2000
+      maxOutputTokens: 4096
     }
   }
   return await callAIBase(payload)
@@ -863,7 +875,7 @@ async function callAIChat(systemPrompt, messages, useSearch = false) {
     contents: contents,
     generationConfig: {
       temperature: 0.7,
-      maxOutputTokens: 2000
+      maxOutputTokens: 4096
     }
   }
   if (useSearch) {

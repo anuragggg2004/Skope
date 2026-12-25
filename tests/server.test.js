@@ -323,5 +323,33 @@ describe('Skope Server Audit & Hardening Tests', () => {
       expect(res.body.adversarial_audit.rejected_courses).toBe(1)
       expect(res.body.methodology_and_limitations.unsuitable_options).toHaveLength(2)
     })
+
+    it('should strip thought parts and leaked draft preambles from AI chat replies', async () => {
+      mockFetch.mockResolvedValueOnce({
+        ok: true,
+        json: async () => ({
+          candidates: [{
+            content: {
+              parts: [
+                { thought: true, text: 'Internal reasoning: check rules and draft.' },
+                { text: 'Draft 1: rough\nFinal Final Version: **CSJMU Kanpur** fits under your ₹1.2L total budget.' }
+              ]
+            }
+          }]
+        })
+      })
+
+      const res = await request(app)
+        .post('/api/chat')
+        .set('Authorization', testAuthHeader())
+        .send({
+          message: 'Which college fits under 1.2L?',
+          pathreport: { profile_summary: 'Kanpur PCMB student' },
+          history: []
+        })
+
+      expect(res.status).toBe(200)
+      expect(res.body.reply).toBe('**CSJMU Kanpur** fits under your ₹1.2L total budget.')
+    })
   })
 })
