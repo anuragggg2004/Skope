@@ -1,1939 +1,1574 @@
 import { useState, useEffect, useRef } from 'react'
-import { useInView } from 'framer-motion'
-import { useNavigate } from 'react-router-dom'
+import { Link, useNavigate } from 'react-router-dom'
+import html2canvas from 'html2canvas'
+import { useAuth, getAuthHeaders } from '../contexts/AuthContext'
 import Navbar from '../components/Navbar'
 import ChatMessage from '../components/ChatMessage'
-import { motion, AnimatePresence } from 'framer-motion'
-import html2canvas from 'html2canvas'
+import { renderFormattedText } from '../utils/renderFormattedText'
 
-// ─── Print = screenshot of the dark page ──────────────────
 const PRINT_STYLES = `
 @media print {
-  /* Preserve dark background */
-  * { -webkit-print-color-adjust: exact !important; print-color-adjust: exact !important; }
-  html, body, .page-wrapper { background: #080b14 !important; color: #ffffff !important; }
-
-  /* Hide chrome: navbar, bg effects, chat, buttons */
-  nav, .grid-bg, .orb-1, .orb-2, button, [data-noprint] { display: none !important; }
-
-  /* Allow story cards to wrap in print so all 5 are visible */
-  .scrollbar-hide { overflow-x: visible !important; flex-wrap: wrap !important; justify-content: center !important; }
-
-  /* Remove page margin */
-  @page { margin: 10mm 10mm; }
-
-  /* Layout */
-  .page-wrapper { padding: 0 !important; margin: 0 !important; }
-  .max-w-\\[820px\\] { max-width: 100% !important; padding: 0 12px !important; }
-
-  /* Keep cards rendering */
-  .glass-card { border: 1px solid rgba(255,255,255,0.07) !important; background: #141926 !important; }
-
-  /* Avoid breaking cards across pages */
-  .glass-card, [class*='rounded-'] { break-inside: avoid; }
+  @page { size: A4; margin: 12mm; }
+  header, nav, .no-print { display: none !important; }
+  body {
+    background: #ffffff !important;
+    color: #09090b !important;
+    -webkit-print-color-adjust: exact !important;
+    print-color-adjust: exact !important;
+  }
+  .print-container {
+    background: #ffffff !important;
+    background-image: none !important;
+    max-width: 100% !important;
+    padding: 0 !important;
+    margin: 0 !important;
+    color: #09090b !important;
+  }
+  .print-break-avoid { break-inside: avoid; page-break-inside: avoid; }
 }
 `
 
-const ARCHETYPE_EMOJIS = {
-  'The Builder': '🛠️',
-  'The Explorer': '🔭',
-  'The Creator': '🎨',
-  'The Strategist': '🎯',
-  'The Analyst': '📊',
-  'The Innovator': '💡',
-  'The Connector': '🤝'
+const TIER_STYLES = {
+  famous: { label: 'Aspirational', bg: 'bg-white/15 text-white border border-white/25' },
+  aspirational: { label: 'Aspirational', bg: 'bg-white/15 text-white border border-white/25' },
+  'mid-tier': { label: 'Solid Mid-Tier', bg: 'bg-[#0f2242] text-[#e2e8f0] border border-white/20' },
+  realistic: { label: 'Realistic Fit', bg: 'bg-[#0f2242] text-[#e2e8f0] border border-white/20' },
+  'hidden-gem': { label: 'Hidden Gem', bg: 'bg-[#2563eb] text-white font-bold' },
+  unconventional: { label: 'Unconventional', bg: 'bg-[#fb923c]/20 text-[#fdba74] border border-[#fb923c]/40' },
+  'realistic-safety': { label: 'Realistic Safety', bg: 'bg-[#2563eb]/20 text-[#60a5fa] border border-[#2563eb]/40' },
+  safe: { label: 'Realistic Safety', bg: 'bg-[#2563eb]/20 text-[#60a5fa] border border-[#2563eb]/40' }
 }
 
-// ─── Inline Sub-Components ────────────────────────────
+const COUNSELLOR_STARTERS = [
+  {
+    id: 'compare',
+    title: 'Compare my top 2 colleges honestly',
+    subtitle: 'Fees vs median placements vs campus reality',
+    prompt: 'Compare my top 2 recommended colleges on real placements, ROI, and day-to-day student life.'
+  },
+  {
+    id: 'parents',
+    title: 'How do I convince my parents?',
+    subtitle: 'Explain the hidden gem options with facts',
+    prompt: 'Give me crisp points with real placement numbers so I can explain my hidden gem college choices to my parents.'
+  },
+  {
+    id: 'planb',
+    title: 'What if my board marks drop 10%?',
+    subtitle: 'Immediate backup plan without panicking',
+    prompt: 'If my board marks end up 10% lower than expected, which exact colleges and exams from my list still stay open?'
+  }
+]
 
-function StoryCard({ config, delay }) {
-  const [hovered, setHovered] = useState(false)
-  const { icon, label, value, badge, badgeIcon, bg, orb1, orb2, borderGlow, textAccent, pattern } = config
+const QUICK_WHATIFS = [
+  'What if my board percentage lands around 72% instead of 85%?',
+  'What if I strictly cap total annual fees under ₹3 Lakhs/year?',
+  'What if I skip engineering completely and pivot to design, product, or business?',
+  'What if I take a calculated partial drop to push my entrance percentile?'
+]
 
+function CareerCard({ career, index }) {
   return (
-    <motion.div
-      initial={{ opacity: 0, y: 28, rotateX: 8 }}
-      animate={{ opacity: 1, y: 0, rotateX: 0 }}
-      transition={{ duration: 0.55, delay, ease: [0.16, 1, 0.3, 1] }}
-      whileHover={{ y: -8, scale: 1.04 }}
-      onHoverStart={() => setHovered(true)}
-      onHoverEnd={() => setHovered(false)}
-      className="shrink-0 w-[148px] sm:w-[162px] h-[210px] sm:h-[230px] rounded-[22px] cursor-default relative overflow-hidden snap-start"
-      style={{ perspective: 800 }}
-    >
-      {/* Rotating glow border ring */}
-      <motion.div
-        animate={{ rotate: 360 }}
-        transition={{ duration: 4, repeat: Infinity, ease: 'linear' }}
-        style={{
-          position: 'absolute', inset: -2, borderRadius: 24, zIndex: 0,
-          background: `conic-gradient(from 0deg, transparent 60%, ${borderGlow}, transparent 80%)`,
-          opacity: hovered ? 1 : 0.5,
-          transition: 'opacity 0.4s'
-        }}
-      />
-
-      {/* Card body */}
+    <article className="rounded-[28px] border border-white/15 bg-white/[0.02] p-2.5 flex flex-col print-break-avoid">
       <div
-        className="absolute inset-[2px] rounded-[21px] overflow-hidden flex flex-col"
-        style={{ background: bg, zIndex: 1 }}
+        className="rounded-[20px] border border-white/15 p-6 sm:p-7 flex-1 flex flex-col justify-between gap-5"
+        style={{
+          background:
+            'radial-gradient(80% 60% at 85% 15%, rgba(37, 99, 235, 0.14), rgba(7, 21, 29, 0.96) 75%)'
+        }}
       >
-        {/* Floating orb 1 */}
-        <motion.div
-          animate={{ x: [0, 14, 0], y: [0, -10, 0] }}
-          transition={{ duration: 5, repeat: Infinity, ease: 'easeInOut' }}
-          style={{
-            position: 'absolute', top: -18, right: -18,
-            width: 100, height: 100, borderRadius: '50%',
-            background: orb1, filter: 'blur(32px)', opacity: 0.7
-          }}
-        />
-        {/* Floating orb 2 */}
-        <motion.div
-          animate={{ x: [0, -12, 0], y: [0, 15, 0] }}
-          transition={{ duration: 6.5, repeat: Infinity, ease: 'easeInOut', delay: 1 }}
-          style={{
-            position: 'absolute', bottom: 40, left: -10,
-            width: 70, height: 70, borderRadius: '50%',
-            background: orb2, filter: 'blur(22px)', opacity: 0.5
-          }}
-        />
-
-        {/* Subtle dot pattern overlay */}
-        <div style={{
-          position: 'absolute', inset: 0, opacity: 0.06,
-          backgroundImage: 'radial-gradient(circle, rgba(255,255,255,0.8) 1px, transparent 1px)',
-          backgroundSize: '18px 18px'
-        }} />
-
-        {/* Main content */}
-        <div className="flex-1 flex flex-col justify-between p-4 relative z-10">
-          {/* Top: icon + badge */}
-          <div className="flex items-start justify-between">
-            {/* Icon box */}
-            <div style={{
-              width: 44, height: 44, borderRadius: 14,
-              background: 'rgba(255,255,255,0.1)',
-              backdropFilter: 'blur(8px)',
-              border: '1px solid rgba(255,255,255,0.18)',
-              display: 'flex', alignItems: 'center', justifyContent: 'center',
-              fontSize: 22, flexShrink: 0
-            }}>
-              {icon}
-            </div>
-            {/* Badge */}
-            {badge && (
-              <motion.div
-                animate={{ scale: hovered ? [1, 1.08, 1] : 1 }}
-                transition={{ duration: 0.4 }}
-                style={{
-                  background: 'rgba(255,255,255,0.12)',
-                  backdropFilter: 'blur(10px)',
-                  border: '1px solid rgba(255,255,255,0.2)',
-                  borderRadius: 999, padding: '3px 8px',
-                  display: 'flex', alignItems: 'center', gap: 4
-                }}
-              >
-                {badgeIcon && <span style={{ fontSize: 10 }}>{badgeIcon}</span>}
-                <span className="font-mono text-[8.5px] font-bold text-white/80">{badge}</span>
-              </motion.div>
+        <div className="space-y-3">
+          {/* Clean non-overlapping meta badges row */}
+          <div className="flex flex-wrap items-center gap-2">
+            <span className="font-mono text-xs uppercase tracking-wider px-3 py-1 rounded-lg bg-white/[0.08] text-[#f1f5f9] border border-white/15">
+              Direction 0{index + 1}
+            </span>
+            {career.demand_status && (
+              <span className="font-mono text-xs px-3 py-1 rounded-lg bg-white/[0.06] text-[#60a5fa] border border-[#2563eb]/35">
+                {career.demand_status}
+              </span>
             )}
           </div>
 
-          {/* Center: large value */}
-          <div>
-            <div className="font-dm text-[9px] uppercase tracking-[2.5px] mb-1.5" style={{ color: textAccent }}>
-              {label}
+          <h3 className="font-jakarta font-bold text-2xl text-white leading-snug tracking-[-0.02em]">
+            {career.title}
+          </h3>
+
+          {/* Dedicated salary badge row so text NEVER clips or wraps into awkward circles */}
+          {career.earning_range && (
+            <div className="pt-0.5">
+              <span className="inline-block font-mono text-xs sm:text-[13px] font-bold text-white bg-[#2563eb] px-3.5 py-1.5 rounded-xl leading-snug">
+                Est. Start: {career.earning_range}
+              </span>
             </div>
-            <div className="font-sora text-[15px] font-extrabold text-white leading-snug drop-shadow-sm">
-              {value}
-            </div>
-          </div>
-        </div>
+          )}
 
-        {/* Frosted bottom strip */}
-        <div style={{
-          background: 'rgba(0,0,0,0.28)',
-          backdropFilter: 'blur(12px)',
-          borderTop: '1px solid rgba(255,255,255,0.07)',
-          padding: '7px 14px',
-          display: 'flex', alignItems: 'center', gap: 6
-        }}>
-          <motion.div
-            animate={{ opacity: [1, 0.4, 1] }}
-            transition={{ duration: 2, repeat: Infinity }}
-            style={{ width: 6, height: 6, borderRadius: '50%', background: borderGlow, flexShrink: 0 }}
-          />
-          <span className="font-dm text-[9px] text-white/50 truncate">AI analysed</span>
-        </div>
-      </div>
-    </motion.div>
-  )
-}
-
-
-// ─── Animated progress bar (dashboard-inspired) ─────
-function AnimatedBar({ pct, color = 'from-[#4f8ef7] to-[#8b5cf6]', delay = 0 }) {
-  const ref = useRef(null)
-  const inView = useInView(ref, { once: true, margin: '-10%' })
-  return (
-    <div ref={ref} className="h-1.5 w-full rounded-full bg-white/[0.07] overflow-hidden">
-      <motion.div
-        className={`h-full rounded-full bg-gradient-to-r ${color}`}
-        initial={{ width: 0 }}
-        animate={inView ? { width: `${pct}%` } : { width: 0 }}
-        transition={{ duration: 1.4, ease: 'easeOut', delay }}
-      />
-    </div>
-  )
-}
-
-// ─── Animated counter number ──────────────────────────
-function CountUp({ to, active, suffix = '' }) {
-  const [val, setVal] = useState(0)
-  useEffect(() => {
-    if (!active) return
-    let start = null
-    const step = (ts) => {
-      if (!start) start = ts
-      const progress = Math.min((ts - start) / 1200, 1)
-      const ease = 1 - Math.pow(1 - progress, 3)
-      setVal(Math.floor(ease * to))
-      if (progress < 1) requestAnimationFrame(step)
-      else setVal(to)
-    }
-    requestAnimationFrame(step)
-  }, [active, to])
-  return <>{val}{suffix}</>
-}
-
-function SectionHeader({ tag, title, delay = 0 }) {
-  return (
-    <div className="mb-5 animate-fadeUp" style={{ animationDelay: `${delay}s` }}>
-      <span className="font-dm text-[10px] font-medium uppercase tracking-[2px] text-blue block mb-2">{tag}</span>
-      <h2 className="font-sora text-[22px] sm:text-[26px] font-bold text-white tracking-[-0.5px]">{title}</h2>
-    </div>
-  )
-}
-
-function CareerCardRedesigned({ career, index }) {
-  const [expanded, setExpanded] = useState(false)
-  const cardRef = useRef(null)
-  const inView = useInView(cardRef, { once: true, margin: '-10%' })
-  const [hovered, setHovered] = useState(false)
-
-  const configs = [
-    { bg:'linear-gradient(145deg,#0d1b3e,#0f1428)', orb1:'radial-gradient(circle,#4f8ef755,transparent)', orb2:'radial-gradient(circle,#8b5cf640,transparent)', glow:'#4f8ef7', barColor:'from-[#4f8ef7] to-[#8b5cf6]', textAccent:'#7eb3ff' },
-    { bg:'linear-gradient(145deg,#1a0d3e,#160d38)', orb1:'radial-gradient(circle,#8b5cf755,transparent)', orb2:'radial-gradient(circle,#ec489940,transparent)', glow:'#a78bfa', barColor:'from-[#8b5cf6] to-[#ec4899]', textAccent:'#c4b5fd' },
-    { bg:'linear-gradient(145deg,#0d2e2a,#0c2822)', orb1:'radial-gradient(circle,#22d3a055,transparent)', orb2:'radial-gradient(circle,#4f8ef740,transparent)', glow:'#22d3a0', barColor:'from-[#22d3a0] to-[#4f8ef7]', textAccent:'#6ee7b7' },
-  ]
-  const c = configs[index % 3]
-  const matchScore = career.match_score || career.matchScore || (90 - index * 8)
-
-  return (
-    <div
-      ref={cardRef}
-      className="relative rounded-[22px] overflow-hidden cursor-pointer mb-0"
-      onClick={() => setExpanded(!expanded)}
-      onMouseEnter={() => setHovered(true)}
-      onMouseLeave={() => setHovered(false)}
-    >
-      {/* Rotating glow border */}
-      <motion.div
-        animate={{ rotate: 360 }}
-        transition={{ duration: 6, repeat: Infinity, ease: 'linear' }}
-        style={{
-          position:'absolute', inset:-2, borderRadius:24, zIndex:0,
-          background:`conic-gradient(from 0deg, transparent 60%, ${c.glow}, transparent 78%)`,
-          opacity: hovered ? 0.9 : 0.4, transition:'opacity 0.4s'
-        }}
-      />
-      <div className="absolute inset-[2px] rounded-[21px] overflow-hidden" style={{ background: c.bg, zIndex:1 }}>
-        {/* Floating orbs */}
-        <motion.div animate={{x:[0,16,0],y:[0,-12,0]}} transition={{duration:5,repeat:Infinity,ease:'easeInOut'}} style={{ position:'absolute',top:-20,right:-20,width:110,height:110,borderRadius:'50%',background:c.orb1,filter:'blur(30px)',opacity:0.8 }} />
-        <motion.div animate={{x:[0,-12,0],y:[0,14,0]}} transition={{duration:7,repeat:Infinity,ease:'easeInOut',delay:1.5}} style={{ position:'absolute',bottom:20,left:-15,width:80,height:80,borderRadius:'50%',background:c.orb2,filter:'blur(22px)',opacity:0.5 }} />
-        {/* Dot grid */}
-        <div style={{ position:'absolute',inset:0,opacity:0.04,backgroundImage:'radial-gradient(circle,rgba(255,255,255,0.9) 1px,transparent 1px)',backgroundSize:'18px 18px' }} />
-
-        {/* Content */}
-        <div className="relative z-10 p-5 sm:p-6">
-          {/* Number + Title + Match Score */}
-          <div className="flex items-start gap-3 mb-4">
-            <span className="font-sora text-[38px] font-bold leading-none select-none" style={{ color: c.glow + '20' }}>
-              {String(index + 1).padStart(2, '0')}
-            </span>
-            <div className="min-w-0 flex-1">
-              <div className="flex items-center justify-between gap-2 mb-1">
-                <h3 className="font-sora text-[17px] font-bold text-white leading-snug">{career.title}</h3>
-                <span className="font-mono text-[14px] font-extrabold shrink-0" style={{ color: c.glow }}>
-                  <CountUp to={matchScore} active={inView} suffix="%" />
-                </span>
-              </div>
-              {career.earning_range && (
-                <span className="font-dm text-[11px] block mb-2" style={{ color: c.textAccent + '99' }}>{career.earning_range}</span>
-              )}
-              {/* Animated Match Bar */}
-              <AnimatedBar pct={matchScore} color={c.barColor} delay={index * 0.15} />
-              <span className="font-dm text-[9px] uppercase tracking-[1.5px] mt-1 block" style={{ color: c.glow + '60' }}>Match Score</span>
-            </div>
-          </div>
-
-          {/* Why it fits */}
-          <p className="font-dm text-[13px] leading-[1.68] mb-3" style={{ color:'rgba(240,242,255,0.62)' }}>
+          <p className="text-[15px] text-[#f1f5f9] leading-relaxed">
             {career.why_it_fits}
           </p>
 
-          {/* Exams */}
-          {career.entrance_exams && (
-            <div className="flex flex-wrap gap-1.5 mb-3">
-              {career.entrance_exams.map((exam, i) => (
-                <span key={i} className="font-dm text-[10px] font-medium px-2.5 py-1 rounded-full" style={{ color:c.textAccent, background:c.glow+'18', border:`1px solid ${c.glow}30` }}>
-                  {exam}
+          {career.daily_work && (
+            <p className="text-[14px] text-[#cbd5e1] leading-relaxed">
+              <strong className="text-white">Day-to-day:</strong> {career.daily_work}
+            </p>
+          )}
+
+          {Array.isArray(career.entrance_exams) && career.entrance_exams.length > 0 && (
+            <div className="flex flex-wrap gap-2 pt-1">
+              {career.entrance_exams.map((ex, i) => (
+                <span key={i} className="text-[13px] px-3 py-1 rounded-xl bg-white/[0.07] border border-white/15 text-[#e2e8f0]">
+                  {ex}
                 </span>
               ))}
             </div>
           )}
-
-          {/* Expandable */}
-          <div className={`overflow-hidden transition-all duration-400 ${expanded ? 'max-h-[800px] opacity-100 mt-3' : 'max-h-0 opacity-0'}`}>
-            {career.pros && career.pros.length > 0 && (
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-3 mb-3" style={{ borderTop:`1px solid ${c.glow}18` }}>
-                <div>
-                  <span className="font-dm text-[10px] font-bold text-[#22d3a0] uppercase tracking-[1px] block mb-1.5">✓ Pros</span>
-                  <ul className="space-y-1">{career.pros.map((p,i) => <li key={i} className="font-dm text-[12px] text-white/60">• {p}</li>)}</ul>
-                </div>
-                <div>
-                  <span className="font-dm text-[10px] font-bold text-[#f87171] uppercase tracking-[1px] block mb-1.5">✗ Cons</span>
-                  <ul className="space-y-1">{career.cons && career.cons.map((co,i) => <li key={i} className="font-dm text-[12px] text-white/60">• {co}</li>)}</ul>
-                </div>
-              </div>
-            )}
-            {career.reality_check && (
-              <div className="rounded-[12px] px-4 py-3 mb-2" style={{ background:'rgba(251,191,36,0.06)', border:'1px solid rgba(251,191,36,0.18)' }}>
-                <span className="font-dm text-[12px] text-[#fbbf24] leading-relaxed block">⚡ <strong>Reality Check:</strong> {career.reality_check}</span>
-              </div>
-            )}
-            {career.what_nobody_tells_you && (
-              <div className="rounded-[12px] px-4 py-3" style={{ background:`${c.glow}0a`, border:`1px solid ${c.glow}20` }}>
-                <span className="font-dm text-[12px] leading-relaxed block" style={{ color:c.textAccent }}>🤫 <strong>What nobody tells you:</strong> {career.what_nobody_tells_you}</span>
-              </div>
-            )}
-          </div>
-
-          {/* Frosted bottom strip hint */}
-          <div className="flex items-center justify-between mt-3">
-            <span className={`font-dm text-[10px] transition-opacity duration-200 ${expanded ? 'opacity-0' : 'opacity-60'}`} style={{ color:c.textAccent }}>
-              tap for details →
-            </span>
-            {expanded && <span className="font-dm text-[10px] opacity-50" style={{ color:c.textAccent }}>tap to collapse</span>}
-          </div>
         </div>
-      </div>
-    </div>
-  )
-}
 
-function CollegeCardRedesigned({ college, index, isShortlisted, onToggleShortlist }) {
-  const [expanded, setExpanded] = useState(false)
-  const [hovered, setHovered] = useState(false)
-
-  const classMap = {
-    safe:         { glow:'#22d3a0', bg:'linear-gradient(145deg,#0d2e2a,#0c2822)', orb:'radial-gradient(circle,#22d3a055,transparent)', label:'SAFE', textAccent:'#6ee7b7' },
-    realistic:    { glow:'#4f8ef7', bg:'linear-gradient(145deg,#0d1b3e,#0f1a35)', orb:'radial-gradient(circle,#4f8ef755,transparent)', label:'REALISTIC', textAccent:'#7eb3ff' },
-    aspirational: { glow:'#fbbf24', bg:'linear-gradient(145deg,#2e1a00,#281500)', orb:'radial-gradient(circle,#fbbf2455,transparent)', label:'REACH', textAccent:'#fde68a' },
-  }
-  const c = classMap[college.classification] || { glow:'#8b5cf6', bg:'linear-gradient(145deg,#1a0d3e,#160d38)', orb:'radial-gradient(circle,#8b5cf655,transparent)', label:'TARGET', textAccent:'#c4b5fd' }
-
-  return (
-    <div
-      className="relative rounded-[22px] overflow-hidden cursor-pointer"
-      onClick={() => setExpanded(!expanded)}
-      onMouseEnter={() => setHovered(true)}
-      onMouseLeave={() => setHovered(false)}
-    >
-      {/* Rotating glow border */}
-      <motion.div
-        animate={{ rotate: 360 }}
-        transition={{ duration: 7, repeat: Infinity, ease: 'linear' }}
-        style={{
-          position:'absolute', inset:-2, borderRadius:24, zIndex:0,
-          background:`conic-gradient(from 0deg, transparent 62%, ${c.glow}, transparent 80%)`,
-          opacity: hovered ? 0.85 : 0.35, transition:'opacity 0.4s'
-        }}
-      />
-      <div className="absolute inset-[2px] rounded-[21px] overflow-hidden" style={{ background: c.bg, zIndex:1 }}>
-        {/* Floating orbs */}
-        <motion.div animate={{x:[0,14,0],y:[0,-10,0]}} transition={{duration:5,repeat:Infinity,ease:'easeInOut'}} style={{ position:'absolute',top:-18,right:-18,width:100,height:100,borderRadius:'50%',background:c.orb,filter:'blur(28px)',opacity:0.75 }} />
-        <motion.div animate={{x:[0,-10,0],y:[0,12,0]}} transition={{duration:6.5,repeat:Infinity,ease:'easeInOut',delay:1}} style={{ position:'absolute',bottom:-10,left:-10,width:70,height:70,borderRadius:'50%',background:c.orb,filter:'blur(20px)',opacity:0.4 }} />
-        {/* Dot grid */}
-        <div style={{ position:'absolute',inset:0,opacity:0.04,backgroundImage:'radial-gradient(circle,rgba(255,255,255,0.9) 1px,transparent 1px)',backgroundSize:'18px 18px' }} />
-
-        {/* Content */}
-        <div className="relative z-10 p-5 sm:p-6">
-          {/* Top Row */}
-          <div className="flex items-start justify-between gap-3 mb-3">
-            <div className="min-w-0 flex-1">
-              <div className="flex items-center gap-2 flex-wrap mb-1">
-                <button
-                  onClick={(e) => { e.stopPropagation(); onToggleShortlist(college) }}
-                  className="text-[16px] hover:scale-110 active:scale-95 transition-transform bg-transparent border-none cursor-pointer p-0"
-                >
-                  {isShortlisted ? '⭐' : '☆'}
-                </button>
-                <h4 className="font-sora text-[15px] font-bold text-white">{college.name}</h4>
-                {college.is_hidden_gem && (
-                  <span className="font-dm text-[9px] font-bold px-2.5 py-0.5 rounded-full" style={{ background:'rgba(251,191,36,0.15)', color:'#fbbf24', border:'1px solid rgba(251,191,36,0.3)' }}>💎 GEM</span>
-                )}
-              </div>
-              <p className="font-dm text-[11px]" style={{ color:c.textAccent + '80' }}>{college.location || college.city} · {college.type}</p>
-            </div>
-            <div className="flex flex-col items-end gap-1.5 shrink-0">
-              {/* Classification badge */}
-              <div className="flex items-center gap-1.5 rounded-full px-3 py-1" style={{ background:c.glow+'20', border:`1px solid ${c.glow}40` }}>
-                <motion.div animate={{opacity:[1,0.4,1]}} transition={{duration:2,repeat:Infinity}} style={{ width:5, height:5, borderRadius:'50%', background:c.glow }} />
-                <span className="font-mono text-[9px] font-bold" style={{ color:c.glow }}>{c.label}</span>
-              </div>
-              {(college.annual_fee || college.approx_annual_fee) && (
-                <span className="font-sora text-[12px] font-bold" style={{ color:'#22d3a0' }}>{college.annual_fee || college.approx_annual_fee}</span>
-              )}
-            </div>
-          </div>
-
-          {/* Why fits */}
-          <p className="font-dm text-[13px] leading-[1.65] mb-2" style={{ color:'rgba(240,242,255,0.6)' }}>
-            {college.why_fits || college.why_this_fits}
-          </p>
-
-          {/* Internet verdict */}
-          {college.internet_verdict && (
-            <div className="mt-3 rounded-[12px] p-3" style={{ background:'rgba(251,191,36,0.05)', border:'1px solid rgba(251,191,36,0.15)' }}>
-              <div className="flex items-center gap-1.5 mb-1">
-                <span style={{ fontSize:11 }}>🌐</span>
-                <span className="font-dm text-[9px] font-bold uppercase tracking-wider text-[#fbbf24]">Live Internet Verdict</span>
-              </div>
-              <p className="font-dm text-[12px] text-white/65 leading-relaxed">{college.internet_verdict}</p>
+        <div className="space-y-3 pt-4 border-t border-white/15">
+          {career.what_nobody_tells_you && (
+            <div className="rounded-2xl bg-white/[0.05] border border-white/10 p-4">
+              <p className="font-mono text-[11px] uppercase tracking-wider text-[#60a5fa] mb-1.5 font-semibold">
+                What Nobody Tells You
+              </p>
+              <p className="text-[14px] text-[#f1f5f9] leading-relaxed">
+                {career.what_nobody_tells_you}
+              </p>
             </div>
           )}
 
-          {/* Expandable */}
-          <div className={`overflow-hidden transition-all duration-300 ${expanded ? 'max-h-[400px] opacity-100 mt-4' : 'max-h-0 opacity-0'}`}>
-            {college.match_reasons && college.match_reasons.length > 0 && (
-              <div className="mb-3" style={{ borderTop:`1px solid ${c.glow}18`, paddingTop:12 }}>
-                <span className="font-dm text-[10px] font-bold uppercase tracking-[1.2px] text-white/40 block mb-2">Why it matches:</span>
-                <ul className="space-y-1">{college.match_reasons.map((r,i) => <li key={i} className="font-dm text-[12px] text-white/60 flex items-start gap-2"><span style={{color:c.glow}}>•</span><span>{r}</span></li>)}</ul>
-              </div>
-            )}
-            {college.caution && (
-              <div className="rounded-[12px] px-4 py-3 mb-2" style={{ background:'rgba(248,113,113,0.06)', border:'1px solid rgba(248,113,113,0.15)' }}>
-                <span className="font-dm text-[12px] text-[#f87171] leading-relaxed block">⚠️ <strong>Trade-off:</strong> {college.caution}</span>
-              </div>
-            )}
-            {college.reddit_verdict && (
-              <div className="rounded-[12px] px-4 py-3" style={{ background:'rgba(255,255,255,0.02)', border:'1px solid rgba(255,255,255,0.06)' }}>
-                <span className="font-dm text-[12px] text-white/65 leading-relaxed block">💬 <strong className="text-white">Student Verdict:</strong> "{college.reddit_verdict}"</span>
-              </div>
-            )}
-            {college.eligibilityWarning && (
-              <div className="rounded-[10px] px-3 py-2 mt-2" style={{ background:'rgba(248,113,113,0.06)', border:'1px solid rgba(248,113,113,0.15)' }}>
-                <span className="font-dm text-[11px] text-[#f87171] leading-relaxed block">⚠️ <strong>Guardrail:</strong> {college.eligibilityWarning}</span>
-              </div>
-            )}
-          </div>
+          {career.reality_check && (
+            <div className="rounded-2xl bg-[#fb923c]/12 border border-[#fb923c]/35 p-4">
+              <p className="font-mono text-[11px] uppercase tracking-wider text-[#fdba74] mb-1.5 font-semibold">
+                Reality Check
+              </p>
+              <p className="text-[14px] text-white leading-relaxed">
+                {career.reality_check}
+              </p>
+            </div>
+          )}
 
-          <div className="flex items-center gap-1 mt-3">
-            <span className="font-dm text-[10px]" style={{ color: c.textAccent + '60' }}>{!expanded ? 'tap for details →' : 'tap to collapse'}</span>
-          </div>
-        </div>
+          {career.ai_and_automation_impact && (
+            <p className="text-[13.5px] text-[#cbd5e1] leading-relaxed">
+              <strong className="text-white">AI Shift:</strong> {career.ai_and_automation_impact}
+            </p>
+          )}
 
-        {/* Frosted bottom strip */}
-        <div style={{ background:'rgba(0,0,0,0.22)', backdropFilter:'blur(10px)', borderTop:`1px solid ${c.glow}15`, padding:'6px 20px', display:'flex', alignItems:'center', gap:6, position:'relative', zIndex:2 }}>
-          <motion.div animate={{opacity:[1,0.4,1]}} transition={{duration:2.5,repeat:Infinity}} style={{ width:5, height:5, borderRadius:'50%', background:c.glow, flexShrink:0 }} />
-          <span className="font-dm text-[9px] text-white/40">AI recommended</span>
+          {(Array.isArray(career.pros) || Array.isArray(career.cons)) && (
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 text-[13.5px] pt-1">
+              <div>
+                <p className="font-semibold text-[#60a5fa] mb-1">Upside</p>
+                <ul className="space-y-1 text-[#e2e8f0]">
+                  {(career.pros || []).map((p, idx) => <li key={idx}>+ {p}</li>)}
+                </ul>
+              </div>
+              <div>
+                <p className="font-semibold text-[#fca5a5] mb-1">Trade-offs</p>
+                <ul className="space-y-1 text-[#e2e8f0]">
+                  {(career.cons || []).map((c, idx) => <li key={idx}>- {c}</li>)}
+                </ul>
+              </div>
+            </div>
+          )}
         </div>
       </div>
-    </div>
+    </article>
   )
 }
 
-function TinderSwipeDeck({ additionalCareers, onSwipeRight, onSwipeLeft }) {
+function CollegeCard({ college, isShortlisted, onToggleShortlist, onAskAI }) {
+  const tierKey = college.is_hidden_gem
+    ? 'hidden-gem'
+    : (college.college_tier || college.classification || 'realistic').toLowerCase()
+  const tier = TIER_STYLES[tierKey] || { label: college.type || 'College', bg: 'bg-white/10 text-white' }
+
+  const compatScore = college.student_compatibility_score ?? college.match_score
+  const qualityScore = college.college_quality_score
+
+  return (
+    <article className="rounded-[28px] border border-white/15 bg-white/[0.02] p-2.5 flex flex-col print-break-avoid">
+      <div
+        className="rounded-[20px] border border-white/15 p-6 flex-1 flex flex-col justify-between gap-4"
+        style={{
+          background:
+            'radial-gradient(75% 55% at 20% 10%, rgba(37, 99, 235, 0.12), rgba(7, 21, 29, 0.96) 75%)'
+        }}
+      >
+        <div className="space-y-3">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <span className={`text-xs font-semibold px-3 py-1 rounded-lg ${tier.bg}`}>
+              {tier.label}
+            </span>
+
+            <button
+              type="button"
+              onClick={() => onToggleShortlist(college)}
+              aria-pressed={isShortlisted}
+              className={`px-3.5 py-1.5 rounded-full text-xs font-semibold border transition-colors min-h-[38px] ${
+                isShortlisted
+                  ? 'bg-[#2563eb] text-white border-[#2563eb]'
+                  : 'bg-white/[0.06] text-white border-white/20 hover:border-[#60a5fa]'
+              }`}
+            >
+              {isShortlisted ? 'Shortlisted' : '+ Shortlist'}
+            </button>
+          </div>
+
+          <div>
+            <h3 className="font-jakarta font-bold text-xl text-white leading-snug mb-1">
+              {college.name}
+            </h3>
+            <p className="text-[13.5px] text-[#cbd5e1]">
+              {college.location}{college.type ? ` · ${college.type}` : ''}
+            </p>
+            {college.affiliation_accreditation && (
+              <p className="font-mono text-[11.5px] text-[#94a3b8] mt-1">
+                {college.affiliation_accreditation}
+              </p>
+            )}
+          </div>
+
+          {/* Separated Quality vs Compatibility Score pills */}
+          <div className="flex flex-wrap gap-2">
+            {typeof compatScore === 'number' && (
+              <span className="font-mono text-xs font-bold bg-[#2563eb]/20 border border-[#2563eb]/45 text-[#60a5fa] px-3 py-1 rounded-lg">
+                Your Fit: {compatScore}%
+              </span>
+            )}
+            {typeof qualityScore === 'number' && (
+              <span className="font-mono text-xs bg-white/[0.07] border border-white/15 text-[#e2e8f0] px-3 py-1 rounded-lg">
+                Quality: {qualityScore}/100
+              </span>
+            )}
+            {college.annual_fee && (
+              <span className="font-mono text-xs bg-white/[0.07] border border-white/15 text-[#f1f5f9] px-3 py-1 rounded-lg">
+                Fee: {college.annual_fee}
+              </span>
+            )}
+          </div>
+
+          <p className="text-[14.5px] text-[#f1f5f9] leading-relaxed">
+            {college.why_fits}
+          </p>
+
+          {college.placement_summary?.median_package && (
+            <div className="rounded-xl bg-white/[0.05] border border-white/10 px-3.5 py-2.5 text-[13px] text-[#e2e8f0]">
+              <strong className="text-white">Typical Placement:</strong> {college.placement_summary.median_package}
+            </div>
+          )}
+
+          {college.eligibilityWarning && (
+            <div className="rounded-2xl bg-red-500/12 border border-red-400/35 px-4 py-3 text-[13px] text-red-100 leading-relaxed">
+              <strong>Guardrail Alert:</strong> {college.eligibilityWarning}
+            </div>
+          )}
+
+          {college.caution && (
+            <p className="text-[13.5px] text-[#fed7aa] bg-[#fb923c]/12 border border-[#fb923c]/35 rounded-2xl px-4 py-3 leading-relaxed">
+              <strong>Watch out:</strong> {college.caution}
+            </p>
+          )}
+
+          {(college.reddit_verdict || college.internet_verdict) && (
+            <div className="rounded-2xl bg-white/[0.04] border border-white/10 p-4 text-[13.5px] text-[#e2e8f0] space-y-2 leading-relaxed">
+              {college.reddit_verdict && (
+                <p><span className="font-semibold text-white">Student pulse:</span> {college.reddit_verdict}</p>
+              )}
+              {college.internet_verdict && (
+                <p className="text-[#cbd5e1]"><span className="font-semibold text-white">Verification note:</span> {college.internet_verdict}</p>
+              )}
+            </div>
+          )}
+        </div>
+
+        <div className="pt-3 border-t border-white/15 flex items-center justify-between gap-2">
+          <span className="font-mono text-xs text-[#cbd5e1]">
+            {typeof college.admissionProbability === 'number'
+              ? `Est. probability: ${college.admissionProbability}%`
+              : college.admission_exam || 'Verified'}
+          </span>
+          <button
+            type="button"
+            onClick={() => onAskAI(`Tell me the honest reality about ${college.name} in ${college.location} for my profile.`)}
+            className="text-xs font-semibold text-[#60a5fa] hover:text-white transition-colors"
+          >
+            Ask AI ↗
+          </button>
+        </div>
+      </div>
+    </article>
+  )
+}
+
+function SwipeExplorer({ colleges, shortlist, onToggleShortlist, onAskAI }) {
   const [index, setIndex] = useState(0)
 
-  if (!additionalCareers || additionalCareers.length === 0 || index >= additionalCareers.length) {
+  if (!colleges || colleges.length === 0) {
     return (
-      <div className="text-center p-6 bg-[rgba(255,255,255,0.02)] border border-[rgba(255,255,255,0.06)] rounded-[20px] font-dm text-[14px] text-[rgba(240,242,255,0.4)]">
-        🎉 You've swiped all recommendation cards!
+      <div className="rounded-[24px] bg-[#0a162c] border border-white/15 p-10 text-center text-base text-[#cbd5e1]">
+        No colleges available in this view.
       </div>
     )
   }
 
-  const career = additionalCareers[index]
+  const current = colleges[index % colleges.length]
+  const isSaved = shortlist.some((item) => item.name === current.name)
 
   return (
-    <div className="relative w-full max-w-[400px] mx-auto h-[320px] flex items-center justify-center">
-      <AnimatePresence mode="popLayout">
-        <motion.div
-          key={index}
-          className="absolute w-full h-full bg-gradient-to-br from-[#141926] to-[#0f1320] border border-[rgba(108,99,255,0.2)] rounded-[24px] p-6 flex flex-col justify-between shadow-[0_15px_35px_rgba(0,0,0,0.4)] cursor-grab active:cursor-grabbing"
-          drag="x"
-          dragConstraints={{ left: 0, right: 0 }}
-          onDragEnd={(event, info) => {
-            if (info.offset.x > 100) {
-              onSwipeRight(career)
-              setIndex(prev => prev + 1)
-            } else if (info.offset.x < -100) {
-              onSwipeLeft(career)
-              setIndex(prev => prev + 1)
-            }
-          }}
-          initial={{ scale: 0.95, opacity: 0, y: 10 }}
-          animate={{ scale: 1, opacity: 1, y: 0 }}
-          exit={(custom) => ({
-            x: custom === 'right' ? 300 : -300,
-            opacity: 0,
-            rotate: custom === 'right' ? 15 : -15,
-            transition: { duration: 0.2 }
-          })}
-        >
-          <div>
-            <div className="flex items-center justify-between mb-3">
-              <span className="font-dm text-[11px] font-bold text-pink uppercase tracking-[1px]">Career Explorer Swipe</span>
-              <span className="font-mono text-[12px] font-bold text-[#22d3a0]">{career.average_salary || career.earning_range || 'N/A'}</span>
-            </div>
-            <h4 className="font-sora text-[17px] font-bold text-white mb-2">{career.title}</h4>
-            <p className="font-dm text-[13px] text-[rgba(240,242,255,0.6)] leading-relaxed mb-3">
-              {career.what_they_do || career.description || 'niche path details.'}
-            </p>
-            {career.why_enjoy && (
-              <div className="bg-[rgba(108,99,255,0.06)] border border-[rgba(108,99,255,0.12)] rounded-[10px] p-3 text-[12px] text-[rgba(240,242,255,0.75)]">
-                💡 <strong className="text-white">Why fits:</strong> {career.why_enjoy}
-              </div>
-            )}
-          </div>
-          <div className="flex justify-around gap-4 mt-4">
-            <button
-              onClick={() => { onSwipeLeft(career); setIndex(prev => prev + 1) }}
-              className="w-12 h-12 rounded-full border border-[rgba(248,113,113,0.3)] bg-[rgba(248,113,113,0.06)] flex items-center justify-center text-red hover:bg-[rgba(248,113,113,0.15)] transition-all cursor-pointer"
-            >
-              ❌
-            </button>
-            <button
-              onClick={() => { onSwipeRight(career); setIndex(prev => prev + 1) }}
-              className="w-12 h-12 rounded-full border border-[rgba(34,211,160,0.3)] bg-[rgba(34,211,160,0.06)] flex items-center justify-center text-green hover:bg-[rgba(34,211,160,0.15)] transition-all cursor-pointer"
-            >
-              ❤️
-            </button>
-          </div>
-        </motion.div>
-      </AnimatePresence>
-    </div>
-  )
-}
-
-function ProfileTimelineTracker({ pathReport }) {
-  const steps = [
-    {
-      title: 'AI Career Test',
-      desc: 'Analysed subjects, marks, side-projects, and geographic constraints.',
-      status: 'completed',
-      date: 'Step 1'
-    },
-    {
-      title: 'Career Vibe Matched',
-      desc: `Identified as "${pathReport.archetype?.name || 'Explorer'}" — visual, self-directed and ambitious.`,
-      status: 'completed',
-      date: 'Step 2'
-    },
-    {
-      title: 'Shortlisting & Research',
-      desc: 'Examine match percentages and reality checks. Shortlist best colleges.',
-      status: 'active',
-      date: 'Step 3'
-    },
-    {
-      title: 'Next Actions Execution',
-      desc: 'Complete exam syllabus check and build initial portfolio pieces.',
-      status: 'upcoming',
-      date: 'Next 30 Days'
-    },
-    {
-      title: 'Milestone Review',
-      desc: 'Simulate what-ifs (salary prioritization, relocation, study abroad shifts).',
-      status: 'upcoming',
-      date: 'Next 60 Days'
-    }
-  ]
-
-  return (
-    <div className="glass-card rounded-[20px] p-6 mb-8 border border-[rgba(255,255,255,0.06)]">
-      <h3 className="font-sora text-[17px] font-bold text-white mb-5 flex items-center gap-2">
-        <span>🗺️</span> Profile Evolution Roadmap
-      </h3>
-      <div className="relative border-l border-[rgba(255,255,255,0.07)] ml-3.5 pl-6 space-y-6">
-        {steps.map((step, idx) => (
-          <div key={idx} className="relative">
-            <span className={`absolute -left-[31px] top-1.5 w-3.5 h-3.5 rounded-full border-2 ${
-              step.status === 'completed'
-                ? 'bg-[#22d3a0] border-[#22d3a0] shadow-[0_0_10px_rgba(34,211,160,0.4)]'
-                : step.status === 'active'
-                  ? 'bg-purple border-purple animate-pulse shadow-[0_0_10px_rgba(108,99,255,0.5)]'
-                  : 'bg-navy3 border-[rgba(255,255,255,0.15)]'
-            }`} />
-            <div>
-              <span className="font-mono text-[9px] uppercase tracking-[1px] text-blue block mb-0.5">{step.date}</span>
-              <h4 className="font-sora text-[13.5px] font-bold text-white">{step.title}</h4>
-              <p className="font-dm text-[12.5px] text-[rgba(240,242,255,0.5)] mt-1 leading-relaxed">{step.desc}</p>
-            </div>
-          </div>
-        ))}
+    <div className="max-w-xl mx-auto">
+      <div className="mb-3 flex items-center justify-between text-xs text-[#cbd5e1]">
+        <span className="font-mono">Card {(index % colleges.length) + 1} of {colleges.length}</span>
+        <span>Focused card view</span>
       </div>
-    </div>
-  )
-}
 
-// ─── Dashboard Stat Strip ─────────────────────────────
-function DashboardStatStrip({ pathReport }) {
-  const ref = useRef(null)
-  const inView = useInView(ref, { once: true, margin: '-10%' })
-
-  const stats = [
-    {
-      label: 'Career Matches', value: pathReport?.careers?.length || 0,
-      icon: '🎯', glow: '#4f8ef7',
-      bg: 'linear-gradient(145deg,#0d1b3e,#0f1a35)',
-      orb: 'radial-gradient(circle,#4f8ef760,transparent)',
-      grad: 'linear-gradient(90deg,#4f8ef7,#8b5cf6)'
-    },
-    {
-      label: 'Colleges Found', value: pathReport?.colleges?.length || 0,
-      icon: '🏛️', glow: '#a78bfa',
-      bg: 'linear-gradient(145deg,#1a0d3e,#160d38)',
-      orb: 'radial-gradient(circle,#8b5cf660,transparent)',
-      grad: 'linear-gradient(90deg,#8b5cf6,#ec4899)'
-    },
-    {
-      label: 'Profile Score', value: pathReport?.confidence_score?.score || 84, suffix: '%',
-      icon: '⚡', glow: '#22d3a0',
-      bg: 'linear-gradient(145deg,#0d2e2a,#0c2822)',
-      orb: 'radial-gradient(circle,#22d3a060,transparent)',
-      grad: 'linear-gradient(90deg,#22d3a0,#4f8ef7)'
-    },
-    {
-      label: 'Action Items', value: pathReport?.confidence_score?.actions?.length || 3,
-      icon: '📋', glow: '#fbbf24',
-      bg: 'linear-gradient(145deg,#2e1a00,#281500)',
-      orb: 'radial-gradient(circle,#fbbf2460,transparent)',
-      grad: 'linear-gradient(90deg,#fbbf24,#f97316)'
-    }
-  ]
-
-  return (
-    <div ref={ref} className="grid grid-cols-2 sm:grid-cols-4 gap-3 mb-8" style={{ animationDelay: '0.18s' }}>
-      {stats.map((s, i) => (
-        <motion.div
-          key={i}
-          initial={{ opacity: 0, y: 16 }}
-          animate={inView ? { opacity: 1, y: 0 } : {}}
-          transition={{ delay: i * 0.08, duration: 0.45, ease: [0.16,1,0.3,1] }}
-          whileHover={{ y: -4, scale: 1.03 }}
-          className="relative rounded-[18px] overflow-hidden cursor-default"
-          style={{ background: s.bg, minHeight: 120 }}
-        >
-          {/* Rotating border ring */}
-          <motion.div
-            animate={{ rotate: 360 }}
-            transition={{ duration: 5, repeat: Infinity, ease: 'linear' }}
-            style={{
-              position: 'absolute', inset: -1.5, borderRadius: 20, zIndex: 0,
-              background: `conic-gradient(from 0deg, transparent 65%, ${s.glow}, transparent 82%)`,
-              opacity: 0.6
-            }}
-          />
-          {/* Inner card */}
-          <div className="absolute inset-[1.5px] rounded-[17px] overflow-hidden" style={{ background: s.bg }}>
-            {/* Floating orb */}
-            <motion.div
-              animate={{ x: [0,10,0], y: [0,-8,0] }}
-              transition={{ duration: 4, repeat: Infinity, ease: 'easeInOut' }}
-              style={{
-                position: 'absolute', top: -16, right: -16, width: 70, height: 70,
-                borderRadius: '50%', background: s.orb, filter: 'blur(18px)', opacity: 0.8
-              }}
-            />
-            {/* Dot grid */}
-            <div style={{
-              position: 'absolute', inset: 0, opacity: 0.05,
-              backgroundImage: 'radial-gradient(circle,rgba(255,255,255,0.9) 1px,transparent 1px)',
-              backgroundSize: '16px 16px'
-            }} />
-            {/* Content */}
-            <div className="relative z-10 p-4 h-full flex flex-col justify-between">
-              <div className="flex items-center justify-between">
-                <span style={{ fontSize: 22 }}>{s.icon}</span>
-                <motion.div
-                  animate={{ opacity: [1,0.4,1] }}
-                  transition={{ duration: 2, repeat: Infinity }}
-                  style={{ width: 6, height: 6, borderRadius: '50%', background: s.glow }}
-                />
-              </div>
-              <div>
-                <div className="font-sora font-extrabold text-[28px] text-transparent bg-clip-text" style={{ backgroundImage: s.grad }}>
-                  <CountUp to={s.value} active={inView} suffix={s.suffix || ''} />
-                </div>
-                <div className="font-dm text-[9px] uppercase tracking-[1.8px] mt-0.5" style={{ color: s.glow + 'bb' }}>{s.label}</div>
-              </div>
-            </div>
-          </div>
-        </motion.div>
-      ))}
-    </div>
-  )
-}
-
-// ─── 30-Day Action Plan Section ───────────────────────
-function ActionPlanSection({ pathReport }) {
-  const rawActions = pathReport?.next_30_days || pathReport?.confidence_score?.actions || []
-  const defaultActions = [
-    'Review your top career match in detail',
-    'Shortlist 3 colleges from your recommendations',
-    'Check entrance exam syllabus for your target',
-  ]
-  const actions = rawActions.length > 0 ? rawActions : defaultActions
-  const [checked, setChecked] = useState({})
-  const completedCount = Object.values(checked).filter(Boolean).length
-  const pct = actions.length > 0 ? Math.round((completedCount / actions.length) * 100) : 0
-
-  return (
-    <div className="relative rounded-[22px] overflow-hidden mb-6">
-      {/* Rotating border */}
-      <motion.div
-        animate={{ rotate: 360 }}
-        transition={{ duration: 8, repeat: Infinity, ease: 'linear' }}
-        style={{
-          position: 'absolute', inset: -2, borderRadius: 24, zIndex: 0,
-          background: 'conic-gradient(from 0deg, transparent 60%, #8b5cf6, transparent 80%)',
-          opacity: 0.5
-        }}
+      <CollegeCard
+        college={current}
+        isShortlisted={isSaved}
+        onToggleShortlist={onToggleShortlist}
+        onAskAI={onAskAI}
       />
-      <div
-        className="relative z-10 rounded-[21px] p-6 overflow-hidden"
-        style={{ background: 'linear-gradient(145deg,#100d28,#0d0d20,#0d1a28)' }}
-      >
-        {/* Floating orbs */}
-        <motion.div
-          animate={{ x:[0,20,0], y:[0,-14,0] }}
-          transition={{ duration:6, repeat:Infinity, ease:'easeInOut' }}
-          style={{ position:'absolute', top:-24, right:-24, width:120, height:120, borderRadius:'50%', background:'radial-gradient(circle,#8b5cf640,transparent)', filter:'blur(30px)' }}
-        />
-        <motion.div
-          animate={{ x:[0,-15,0], y:[0,18,0] }}
-          transition={{ duration:8, repeat:Infinity, ease:'easeInOut', delay:2 }}
-          style={{ position:'absolute', bottom:-20, left:-20, width:90, height:90, borderRadius:'50%', background:'radial-gradient(circle,#4f8ef730,transparent)', filter:'blur(24px)' }}
-        />
-        {/* Dot grid */}
-        <div style={{ position:'absolute', inset:0, opacity:0.04, backgroundImage:'radial-gradient(circle,rgba(255,255,255,0.9) 1px,transparent 1px)', backgroundSize:'18px 18px' }} />
 
-        {/* Header */}
-        <div className="relative z-10 flex items-center justify-between gap-4 mb-5">
-          <div className="flex items-center gap-3">
-            <div style={{ width:42, height:42, borderRadius:12, background:'rgba(139,92,246,0.15)', border:'1px solid rgba(139,92,246,0.3)', display:'flex', alignItems:'center', justifyContent:'center', fontSize:20 }}>📅</div>
-            <div>
-              <div className="font-dm text-[9px] uppercase tracking-[2px] text-purple font-bold">Action Plan</div>
-              <div className="font-sora text-[16px] font-bold text-white">Your Next 30 Days</div>
-            </div>
-          </div>
-          <div className="flex flex-col items-end gap-1.5">
-            <span className="font-mono text-[12px] font-bold" style={{ color: pct === 100 ? '#22d3a0' : 'rgba(255,255,255,0.6)' }}>{completedCount}/{actions.length}</span>
-            <div className="w-20 h-1.5 rounded-full overflow-hidden" style={{ background:'rgba(255,255,255,0.07)' }}>
-              <motion.div
-                className="h-full rounded-full"
-                style={{ background:'linear-gradient(90deg,#8b5cf6,#4f8ef7)' }}
-                initial={{ width: 0 }}
-                animate={{ width: `${pct}%` }}
-                transition={{ duration: 0.7, ease: 'easeOut' }}
-              />
-            </div>
-          </div>
-        </div>
+      <div className="mt-4 flex items-center justify-between gap-3">
+        <button
+          type="button"
+          onClick={() => setIndex((prev) => (prev - 1 + colleges.length) % colleges.length)}
+          className="px-5 py-2.5 rounded-full bg-white/[0.06] border border-white/20 text-sm font-semibold text-white hover:border-[#60a5fa] min-h-[44px]"
+        >
+          Previous
+        </button>
 
-        {/* Steps */}
-        <div className="relative z-10 space-y-2">
-          {actions.slice(0, 5).map((act, i) => (
-            <motion.div
-              key={i} layout
-              className="flex items-start gap-3 rounded-[13px] px-4 py-3 cursor-pointer transition-all duration-200"
-              style={{
-                background: checked[i] ? 'rgba(34,211,160,0.07)' : 'rgba(255,255,255,0.03)',
-                border: `1px solid ${checked[i] ? 'rgba(34,211,160,0.2)' : 'rgba(255,255,255,0.06)'}`,
-              }}
-              whileHover={{ scale: 1.01, borderColor: 'rgba(139,92,246,0.25)' }}
-              onClick={() => setChecked(prev => ({ ...prev, [i]: !prev[i] }))}
-            >
-              <div style={{
-                width:20, height:20, borderRadius:'50%', border:`2px solid ${checked[i]?'#22d3a0':'rgba(255,255,255,0.2)'}`,
-                background: checked[i]?'#22d3a0':'transparent', display:'flex', alignItems:'center', justifyContent:'center', flexShrink:0, marginTop:2
-              }}>
-                {checked[i] && <svg width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="white" strokeWidth="3" strokeLinecap="round" strokeLinejoin="round"><polyline points="20 6 9 17 4 12"/></svg>}
-              </div>
-              <span className="font-dm text-[13px] leading-snug" style={{ color: checked[i]?'rgba(255,255,255,0.3)':'rgba(255,255,255,0.75)', textDecoration:checked[i]?'line-through':'none' }}>{act}</span>
-            </motion.div>
-          ))}
-        </div>
-
-        {pct === 100 && (
-          <motion.div initial={{ opacity:0, scale:0.95 }} animate={{ opacity:1, scale:1 }} className="relative z-10 mt-4 text-center p-3 rounded-[14px]" style={{ background:'rgba(34,211,160,0.08)', border:'1px solid rgba(34,211,160,0.2)' }}>
-            <span className="font-sora text-[14px] font-bold text-[#22d3a0]">🎉 All done! You're ahead of the curve.</span>
-          </motion.div>
-        )}
+        <button
+          type="button"
+          onClick={() => {
+            if (!isSaved) onToggleShortlist(current)
+            setIndex((prev) => (prev + 1) % colleges.length)
+          }}
+          className="btn-nayo-emerald min-h-[44px]"
+        >
+          {isSaved ? 'Next Match →' : 'Shortlist & Next →'}
+        </button>
       </div>
     </div>
   )
 }
-
-// ─── Main Result Page ─────────────────────────────────
 
 export default function ResultPage() {
   const navigate = useNavigate()
-  const [pathReport, setPathReport] = useState(null)
-  const [chatHistory, setChatHistory] = useState([])
+  const { user, setPathReport } = useAuth()
+  const exportRef = useRef(null)
+  const chatEndRef = useRef(null)
+  const upgradeAttemptedRef = useRef(false)
+
+  const [report, setReport] = useState(() => {
+    try {
+      const raw = sessionStorage.getItem('pathreport')
+      return raw ? JSON.parse(raw) : null
+    } catch {
+      return null
+    }
+  })
+
+  const [originalReport, setOriginalReport] = useState(null)
+  const [activeScenario, setActiveScenario] = useState('')
+  const [activeTab, setActiveTab] = useState('overview')
+  const [collegeFilter, setCollegeFilter] = useState('all')
+  const [collegeViewMode, setCollegeViewMode] = useState('grid') // 'grid' | 'table' | 'focus'
+
+  const [shortlist, setShortlist] = useState(() => {
+    try {
+      const raw = sessionStorage.getItem('skope_shortlist')
+      return raw ? JSON.parse(raw) : []
+    } catch {
+      return []
+    }
+  })
+
+  const [brutallyHonest, setBrutallyHonest] = useState(
+    () => sessionStorage.getItem('brutally_honest') === 'true'
+  )
+  const [regenerating, setRegenerating] = useState(false)
+  const [upgradingReport, setUpgradingReport] = useState(false)
+  const [whatIfLoading, setWhatIfLoading] = useState(false)
+  const [customWhatIf, setCustomWhatIf] = useState('')
+  const [showCustomWhatIf, setShowCustomWhatIf] = useState(false)
+  const [actionError, setActionError] = useState('')
+  const [exporting, setExporting] = useState(false)
+
+  const [chatMessages, setChatMessages] = useState([])
   const [chatInput, setChatInput] = useState('')
   const [chatLoading, setChatLoading] = useState(false)
-  const [showChips, setShowChips] = useState(true)
-  const [activeTab, setActiveTab] = useState('careers')
-  const [showSharePopup, setShowSharePopup] = useState(false)
-  const [showShareStoryModal, setShowShareStoryModal] = useState(false)
-  
-  // New upgraded states
-  const [brutallyHonest, setBrutallyHonest] = useState(false)
-  const [isSimulating, setIsSimulating] = useState(false)
-  const [simulationScenario, setSimulationScenario] = useState('')
-  const [reportHistory, setReportHistory] = useState([])
-  const [shortlistedColleges, setShortlistedColleges] = useState([])
-  const [checkedActions, setCheckedActions] = useState({})
-  const [likedCareers, setLikedCareers] = useState([])
-  const [error, setError] = useState('')
-  const [loading, setLoading] = useState(false)
 
-  const messagesEndRef = useRef(null)
-  const textareaRef = useRef(null)
-
-  // Load report & properties
   useEffect(() => {
-    const stored = sessionStorage.getItem('pathreport')
-    if (!stored) {
-      navigate('/form')
-      return
-    }
-    try {
-      const parsed = JSON.parse(stored)
-      setPathReport(parsed)
-    } catch (e) {
-      console.error('Failed to parse cached pathreport:', e)
-      navigate('/form')
-      return
-    }
-    
-    const isHonest = sessionStorage.getItem('brutally_honest') === 'true'
-    setBrutallyHonest(isHonest)
+    if (!report) navigate('/form')
+  }, [report, navigate])
 
-    // Load shortlist
+  const triggerReportUpgrade = async (currentReport) => {
+    if (!currentReport || upgradingReport) return
+    setUpgradingReport(true)
     try {
-      const shortlist = JSON.parse(localStorage.getItem('skope_shortlist') || '[]')
-      setShortlistedColleges(shortlist)
-    } catch {
-      setShortlistedColleges([])
-    }
-  }, [navigate])
-
-  // Custom trigger for generic share recommendation pop-up after 2 seconds
-  useEffect(() => {
-    const timer = setTimeout(() => {
-      const stored = sessionStorage.getItem('pathreport')
-      const shownThisSession = sessionStorage.getItem('share_popup_shown')
-      if (stored && !shownThisSession) {
-        setShowSharePopup(true)
-        sessionStorage.setItem('share_popup_shown', 'true')
+      const res = await fetch('/api/upgrade-report', {
+        method: 'POST',
+        headers: getAuthHeaders(),
+        body: JSON.stringify({ pathreport: currentReport })
+      })
+      if (!res.ok) return
+      const upgraded = await res.json()
+      if (upgraded && Array.isArray(upgraded.colleges)) {
+        setReport(upgraded)
+        sessionStorage.setItem('pathreport', JSON.stringify(upgraded))
+        if (setPathReport) setPathReport(upgraded)
       }
-    }, 2000)
-    return () => clearTimeout(timer)
-  }, [])
+    } catch {
+      // Keep displaying existing report smoothly if offline
+    } finally {
+      setUpgradingReport(false)
+    }
+  }
 
-  // Auto scroll chat
   useEffect(() => {
-    messagesEndRef.current?.scrollIntoView({ behavior: 'smooth' })
-  }, [chatHistory, chatLoading])
+    if (
+      report &&
+      !upgradeAttemptedRef.current &&
+      (!report.final_recommendations || !report.education_roadmap || !report.student_profile)
+    ) {
+      upgradeAttemptedRef.current = true
+      triggerReportUpgrade(report)
+    }
+  }, [report]) // eslint-disable-line react-hooks/exhaustive-deps
 
-  const handleTextareaResize = (e) => {
-    e.target.style.height = 'auto'
-    e.target.style.height = Math.min(e.target.scrollHeight, 80) + 'px'
-  }
+  useEffect(() => {
+    sessionStorage.setItem('skope_shortlist', JSON.stringify(shortlist))
+  }, [shortlist])
 
-  const handleChatScroll = () => {
-    messagesEndRef.current?.scrollIntoView({ behavior: 'auto' })
-  }
+  useEffect(() => {
+    if (activeTab === 'counsellor') {
+      chatEndRef.current?.scrollIntoView({ behavior: 'smooth' })
+    }
+  }, [chatMessages, chatLoading, activeTab])
 
-  // Handle college shortlisting
+  if (!report) return null
+
+  const firstName = user?.displayName ? user.displayName.split(' ')[0] : 'Student'
+  const userInitials = (user?.displayName || user?.email || 'U')
+    .trim()
+    .split(/\s+/)
+    .map((n) => n[0])
+    .slice(0, 2)
+    .join('')
+    .toUpperCase()
+
+  const colleges = Array.isArray(report.colleges) ? report.colleges : []
+  const careers = Array.isArray(report.careers) ? report.careers : []
+  const courses = Array.isArray(report.recommended_courses) ? report.recommended_courses : []
+  const hiddenCourses = Array.isArray(report.hidden_courses) ? report.hidden_courses : []
+  const hiddenCareers = Array.isArray(report.hidden_careers) ? report.hidden_careers : []
+  const emergingRoles = Array.isArray(report.emerging_roles) ? report.emerging_roles : []
+  const hiddenGemsCount = colleges.filter((c) => c.is_hidden_gem).length
+  const headlineScore =
+    report.confidence_score?.percentage ??
+    report.preparedness_reality?.score ??
+    76
+
   const handleToggleShortlist = (college) => {
-    let updated = []
-    const exists = shortlistedColleges.some(c => c.name === college.name)
-    if (exists) {
-      updated = shortlistedColleges.filter(c => c.name !== college.name)
-    } else {
-      updated = [...shortlistedColleges, college]
-    }
-    setShortlistedColleges(updated)
-    localStorage.setItem('skope_shortlist', JSON.stringify(updated))
+    setShortlist((prev) => {
+      const exists = prev.some((c) => c.name === college.name)
+      return exists ? prev.filter((c) => c.name !== college.name) : [...prev, college]
+    })
   }
 
-  // Toggle brutally honest mode & regenerate
-  const handleToggleBrutallyHonest = async () => {
-    const newBrutallyHonest = !brutallyHonest
-    setBrutallyHonest(newBrutallyHonest)
-    sessionStorage.setItem('brutally_honest', String(newBrutallyHonest))
-
-    setLoading(true)
-    setIsSimulating(true)
-    setError('')
-    try {
-      const phase1 = JSON.parse(sessionStorage.getItem('skope_phase1') || '{}')
-      const chatHistoryData = JSON.parse(sessionStorage.getItem('skope_chatHistory') || '[]')
-      const preferences = JSON.parse(sessionStorage.getItem('skope_preferences') || '{}')
-
-      const res = await fetch('/api/generate-report', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          phase1,
-          chatHistory: chatHistoryData,
-          preferences,
-          brutally_honest: newBrutallyHonest
-        })
-      })
-      if (!res.ok) throw new Error('Regeneration failed.')
-      const data = await res.json()
-      setReportHistory(prev => [...prev, pathReport])
-      setPathReport(data)
-      sessionStorage.setItem('pathreport', JSON.stringify(data))
-    } catch (err) {
-      console.error(err)
-      setError('Regeneration failed. Check server connection.')
-    } finally {
-      setLoading(false)
-      setIsSimulating(false)
-    }
-  }
-
-  // Run What-If simulation
-  const runWhatIf = async (scenarioText) => {
-    const query = (scenarioText || simulationScenario).trim()
-    if (!query) return
-    setSimulationScenario('')
-    setLoading(true)
-    setIsSimulating(true)
-    setError('')
-    try {
-      const res = await fetch('/api/what-if', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ scenario: query, pathreport: pathReport })
-      })
-      if (!res.ok) throw new Error('Simulation endpoint failed.')
-      const data = await res.json()
-      setReportHistory(prev => [...prev, pathReport])
-      setPathReport(data)
-      sessionStorage.setItem('pathreport', JSON.stringify(data))
-    } catch (err) {
-      console.error(err)
-      setError('Simulation failed. Please try again.')
-    } finally {
-      setLoading(false)
-      setIsSimulating(false)
-    }
-  }
-
-  // Undo what-if shift
-  const handleUndoWhatIf = () => {
-    if (reportHistory.length > 0) {
-      const prev = reportHistory[reportHistory.length - 1]
-      setReportHistory(prevHistory => prevHistory.slice(0, -1))
-      setPathReport(prev)
-      sessionStorage.setItem('pathreport', JSON.stringify(prev))
-    }
-  }
-
-  // Chat message support
   const sendChat = async (overrideMsg) => {
-    const msg = (overrideMsg || chatInput).trim()
-    if (!msg || chatLoading) return
+    const raw = typeof overrideMsg === 'string' ? overrideMsg : chatInput
+    const text = raw.trim()
+    if (!text || chatLoading) return
 
-    setChatInput('')
-    setShowChips(false)
-    if (textareaRef.current) textareaRef.current.style.height = 'auto'
-
-    const userMsg = { role: 'user', content: msg }
-    setChatHistory(prev => [...prev, userMsg])
+    setActiveTab('counsellor')
+    setActionError('')
+    const nextHistory = [...chatMessages, { role: 'user', content: text }]
+    setChatMessages(nextHistory)
+    if (typeof overrideMsg !== 'string') setChatInput('')
     setChatLoading(true)
 
     try {
       const res = await fetch('/api/chat', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ message: msg, pathreport: pathReport, history: chatHistory })
+        headers: getAuthHeaders(),
+        body: JSON.stringify({
+          message: text,
+          pathreport: report,
+          history: chatMessages
+        })
       })
-      if (!res.ok) throw new Error('Failed')
+      if (!res.ok) {
+        const err = await res.json().catch(() => ({}))
+        throw new Error(err.error || 'Counsellor could not respond right now.')
+      }
       const data = await res.json()
-      setChatHistory(prev => [...prev, { role: 'assistant', content: data.reply }])
-    } catch {
-      setChatHistory(prev => [...prev, { role: 'assistant', content: "Sorry, I couldn't respond. Please try again." }])
+      setChatMessages([...nextHistory, { role: 'assistant', content: data.reply || 'No response.' }])
+    } catch (err) {
+      setActionError(err.message || 'Counsellor chat failed.')
     } finally {
       setChatLoading(false)
     }
   }
 
-  const handleKeyDown = (e) => {
-    if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); sendChat() }
+  const runWhatIf = async (scenarioText) => {
+    const clean = (scenarioText || '').trim()
+    if (!clean || whatIfLoading) return
+
+    setWhatIfLoading(true)
+    setActionError('')
+    try {
+      if (!originalReport) setOriginalReport(report)
+      const res = await fetch('/api/what-if', {
+        method: 'POST',
+        headers: getAuthHeaders(),
+        body: JSON.stringify({
+          scenario: clean,
+          pathreport: originalReport || report
+        })
+      })
+      if (!res.ok) {
+        const err = await res.json().catch(() => ({}))
+        throw new Error(err.error || 'Could not simulate this What-If scenario.')
+      }
+      const simulated = await res.json()
+      setReport(simulated)
+      setActiveScenario(clean)
+      setCustomWhatIf('')
+      setShowCustomWhatIf(false)
+    } catch (err) {
+      setActionError(err.message || 'What-If simulation failed.')
+    } finally {
+      setWhatIfLoading(false)
+    }
   }
 
-  const handleChipClick = (text) => { setShowChips(false); sendChat(text) }
-
-  // PDF print
-  const handleDownloadPDF = () => {
-    window.print()
+  const handleUndoWhatIf = () => {
+    if (!originalReport) return
+    setReport(originalReport)
+    setOriginalReport(null)
+    setActiveScenario('')
   }
 
-  // Instagram story Canvas PNG Export
-  const exportCard = () => {
-    const element = document.getElementById('instagram-share-card')
-    if (!element) return
-    html2canvas(element, {
-      backgroundColor: '#0A0A0F',
-      scale: 3, // Premium quality
-      useCORS: true
-    }).then(canvas => {
+  const handleToggleBrutallyHonest = async () => {
+    if (regenerating) return
+    const nextFlag = !brutallyHonest
+    setBrutallyHonest(nextFlag)
+    sessionStorage.setItem('brutally_honest', String(nextFlag))
+
+    const phase1 = JSON.parse(sessionStorage.getItem('skope_phase1') || '{}')
+    const chatHistory = JSON.parse(sessionStorage.getItem('skope_chatHistory') || '[]')
+    const preferences = JSON.parse(sessionStorage.getItem('skope_preferences') || 'null')
+
+    if (!phase1?.q1) return
+
+    setRegenerating(true)
+    setActionError('')
+    try {
+      const res = await fetch('/api/generate-report', {
+        method: 'POST',
+        headers: getAuthHeaders(),
+        body: JSON.stringify({
+          phase1,
+          chatHistory,
+          preferences: preferences || {
+            budget: 'Budget is flexible',
+            cities: ['Any city is fine'],
+            ai_relevance: 'combine_with_ai'
+          },
+          brutally_honest: nextFlag
+        })
+      })
+      if (!res.ok) {
+        const err = await res.json().catch(() => ({}))
+        throw new Error(err.error || 'Failed to regenerate report.')
+      }
+      const updated = await res.json()
+      setReport(updated)
+      sessionStorage.setItem('pathreport', JSON.stringify(updated))
+      if (setPathReport) setPathReport(updated)
+    } catch (err) {
+      setActionError(err.message || 'Tone regeneration failed.')
+    } finally {
+      setRegenerating(false)
+    }
+  }
+
+  const exportCard = async () => {
+    if (!exportRef.current || exporting) return
+    setExporting(true)
+    try {
+      const canvas = await html2canvas(exportRef.current, {
+        scale: 2,
+        backgroundColor: '#050b18'
+      })
       const link = document.createElement('a')
-      link.download = `Skope_StoryCard_${pathReport.archetype?.name || 'CareerVibe'}.png`
+      link.download = `skope-pathreport-${firstName.toLowerCase()}.png`
       link.href = canvas.toDataURL('image/png')
       link.click()
-    })
+    } catch {
+      setActionError('Could not export card image in this browser.')
+    } finally {
+      setExporting(false)
+    }
   }
 
-  useEffect(() => {
-    const id = 'skope-print-styles'
-    if (!document.getElementById(id)) {
-      const style = document.createElement('style')
-      style.id = id
-      style.textContent = PRINT_STYLES
-      document.head.appendChild(style)
-    }
-  }, [])
+  const filteredColleges = colleges.filter((col) => {
+    if (collegeFilter === 'all') return true
+    if (collegeFilter === 'hidden-gem') return Boolean(col.is_hidden_gem)
+    if (collegeFilter === 'shortlisted') return shortlist.some((s) => s.name === col.name)
+    const tier = (col.college_tier || col.classification || '').toLowerCase()
+    return tier === collegeFilter
+  })
 
-  if (!pathReport) return null
-
-  // Interactive confidence checklist calculation
-  const actionsList = pathReport.confidence_score?.actions || []
-  const baseScore = pathReport.confidence_score?.percentage || 70
-  const actionsCount = actionsList.length
-  const completedCount = actionsList.filter((_, idx) => checkedActions[idx]).length
-  const currentPercentage = actionsCount > 0 
-    ? Math.round(baseScore + (completedCount / actionsCount) * (100 - baseScore))
-    : baseScore
-
-  // SVG Circular Ring params
-  const radius = 36
-  const circumference = 2 * Math.PI * radius
-  const strokeDashoffset = circumference - (currentPercentage / 100) * circumference
-
-  const chips = [
-    'Which college is most realistic for me?',
-    'What should I do in the next 6 months?',
-    'Compare my top 2 college options',
-    'I forgot to mention something important'
+  const tabs = [
+    { id: 'overview', label: 'Overview' },
+    { id: 'careers', label: `Careers & Roadmap (${careers.length})` },
+    { id: 'colleges', label: `Colleges (${colleges.length})` },
+    { id: 'courses', label: `Courses (${courses.length + hiddenCourses.length})` },
+    { id: 'counsellor', label: 'AI Counsellor' }
   ]
 
   return (
-    <>
-      <div className="grid-bg" />
-      <div className="orb-1" />
-      <div className="orb-2" />
+    <div
+      className="min-h-screen text-[#f8fafc] print-container font-jakarta"
+      style={{
+        backgroundColor: '#050b18',
+        backgroundImage:
+          'radial-gradient(60% 40% at 50% 0%, rgba(37, 99, 235, 0.14) 0%, transparent 72%)'
+      }}
+    >
+      <style>{PRINT_STYLES}</style>
+      <Navbar />
 
-      <div className="page-wrapper pt-[80px]">
-        <Navbar />
-
-        <div className="max-w-[820px] mx-auto px-6 py-10 sm:py-14 max-sm:px-4">
-
-          {/* ═══════════════════════════════════════════ */}
-          {/* HERO */}
-          {/* ═══════════════════════════════════════════ */}
-          <div className="text-center mb-10 animate-fadeUp">
-            <div className="inline-flex items-center gap-2 px-4 py-1.5 rounded-full border border-[rgba(107,203,119,0.2)] bg-[rgba(107,203,119,0.06)] mb-6">
-              <span className="w-2 h-2 rounded-full bg-[#6bcb77] animate-pulse" />
-              <span className="font-dm text-[12px] text-[rgba(240,242,255,0.6)]">Your PathReport is ready</span>
+      <div className="max-w-[1260px] mx-auto px-4 sm:px-8 pt-24 pb-20">
+        {/* Header Bar */}
+        <header className="flex flex-col lg:flex-row lg:items-center justify-between gap-4 pb-6 border-b border-white/15 no-print">
+          <div className="flex items-center gap-3.5">
+            <div className="w-12 h-12 rounded-2xl bg-[#0a162c] border border-[#2563eb]/45 text-[#60a5fa] font-mono text-sm font-bold flex items-center justify-center shadow-[0_0_16px_rgba(37, 99, 235,0.22)] shrink-0">
+              {userInitials}
             </div>
-            <h1 className="font-sora text-[38px] sm:text-[46px] font-bold text-white tracking-[-1.5px] leading-[1.1] mb-3">
-              Here's your <span className="text-gradient">scope</span>.
-            </h1>
-            <p className="font-dm text-[14px] text-[rgba(240,242,255,0.4)] max-w-[420px] mx-auto mb-6">
-              Tap any card to see trade-offs and reality checks.
-            </p>
-            
-            {/* Action Bar (PDF, Instagram share, brutally honest) */}
-            <div data-noprint className="flex flex-wrap items-center justify-center gap-4 mb-4">
-              <button
-                onClick={handleDownloadPDF}
-                className="inline-flex items-center gap-2 font-dm text-[13px] font-semibold px-5 py-2.5 rounded-full border border-[rgba(255,255,255,0.1)] bg-[rgba(255,255,255,0.04)] text-[rgba(240,242,255,0.7)] hover:text-white hover:bg-[rgba(255,255,255,0.08)] hover:border-[rgba(79,142,247,0.3)] transition-all duration-200 cursor-pointer"
-              >
-                <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-                  <path d="M21 15v4a2 2 0 01-2 2H5a2 2 0 01-2-2v-4"/>
-                  <polyline points="7 10 12 15 17 10"/>
-                  <line x1="12" y1="15" x2="12" y2="3"/>
-                </svg>
-                Download PDF
-              </button>
-              
-              <button
-                onClick={() => setShowShareStoryModal(true)}
-                className="inline-flex items-center gap-2 font-dm text-[13px] font-semibold px-5 py-2.5 rounded-full border border-[rgba(236,72,153,0.2)] bg-[rgba(236,72,153,0.05)] text-pink hover:text-white hover:bg-pink/20 transition-all duration-200 cursor-pointer"
-              >
-                📸 Export Story
-              </button>
-
-              {/* Brutally Honest Mode Toggle */}
-              <div className="inline-flex items-center gap-3.5 px-4 py-2 rounded-full border border-[rgba(255,255,255,0.05)] bg-[rgba(255,255,255,0.02)]">
-                <span className="font-dm text-[12px] text-[rgba(240,242,255,0.6)]">Brutally Honest Mode</span>
-                <button
-                  onClick={handleToggleBrutallyHonest}
-                  className={`w-9 h-5 rounded-full p-0.5 transition-colors duration-200 focus:outline-none border-none cursor-pointer flex items-center ${
-                    brutallyHonest ? 'bg-[#fbbf24]' : 'bg-[rgba(255,255,255,0.15)]'
-                  }`}
-                >
-                  <div
-                    className={`w-4 h-4 rounded-full bg-white transition-transform duration-200 ${
-                      brutallyHonest ? 'transform translate-x-4' : ''
-                    }`}
-                  />
-                </button>
-              </div>
+            <div>
+              <h1 className="font-jakarta font-bold text-3xl sm:text-4xl text-white leading-none tracking-[-0.03em]">
+                Hi, {firstName}.
+              </h1>
+              <p className="text-sm text-[#cbd5e1] mt-1.5">
+                {activeScenario
+                  ? `Simulating: ${activeScenario}`
+                  : `Your PathReport · ${report.archetype?.name || 'Custom Blueprint'}`}
+              </p>
             </div>
+          </div>
 
-            {error && (
-              <p className="font-dm text-[13px] text-red mt-2">{error}</p>
+          <div className="flex flex-wrap items-center gap-2.5">
+            {activeScenario && (
+              <button
+                type="button"
+                onClick={handleUndoWhatIf}
+                className="px-4 py-2 rounded-full bg-[#2563eb]/20 border border-[#2563eb]/40 text-xs font-semibold text-[#60a5fa] min-h-[44px]"
+              >
+                Reset Simulation
+              </button>
             )}
-          </div>
 
-          {/* ═══════════════════════════════════════════ */}
-          {/* STORY CARDS — Premium glassmorphism strip */}
-          {/* ═══════════════════════════════════════════ */}
-          <div className="mb-8">
-            {/* Section label */}
-            <div className="flex items-center gap-2 mb-4">
-              <div className="h-px flex-1 bg-gradient-to-r from-transparent via-white/10 to-transparent" />
-              <span className="font-dm text-[9px] uppercase tracking-[2.5px] text-white/30 px-2">At a glance</span>
-              <div className="h-px flex-1 bg-gradient-to-r from-transparent via-white/10 to-transparent" />
-            </div>
-
-            <div className="flex gap-3.5 overflow-x-auto pb-4 -mx-4 px-4 snap-x snap-mandatory scrollbar-hide">
-              <StoryCard delay={0.05} config={{
-                icon: '🎯', label: 'Top Career',
-                value: pathReport.careers?.[0]?.title || '—',
-                badge: pathReport.careers?.[0]?.match_score ? `${pathReport.careers[0].match_score}%` : 'AI Pick',
-                badgeIcon: '✦',
-                bg: 'linear-gradient(145deg, #0d1b3e 0%, #0f1a35 60%, #1a0d3e 100%)',
-                orb1: 'radial-gradient(circle, #4f8ef7, #6c63ff)',
-                orb2: 'radial-gradient(circle, #8b5cf6, transparent)',
-                borderGlow: '#4f8ef7',
-                textAccent: '#7eb3ff'
-              }} />
-              <StoryCard delay={0.1} config={{
-                icon: '🏛️', label: 'Best Fit College',
-                value: pathReport.colleges?.[0]?.name?.split(' ').slice(0, 3).join(' ') || '—',
-                badge: pathReport.colleges?.[0]?.classification || 'Target',
-                badgeIcon: '🎯',
-                bg: 'linear-gradient(145deg, #1a0d3e 0%, #160d38 60%, #2a0d4e 100%)',
-                orb1: 'radial-gradient(circle, #8b5cf6, #ec4899)',
-                orb2: 'radial-gradient(circle, #ec4899, transparent)',
-                borderGlow: '#a78bfa',
-                textAccent: '#c4b5fd'
-              }} />
-              <StoryCard delay={0.15} config={{
-                icon: '💪', label: 'Top Strength',
-                value: pathReport.strengths?.[0]?.split('(')[0]?.trim().slice(0, 38) || '—',
-                badge: 'Your Edge',
-                badgeIcon: '⚡',
-                bg: 'linear-gradient(145deg, #0d2e2a 0%, #0c2822 60%, #0d3a2a 100%)',
-                orb1: 'radial-gradient(circle, #22d3a0, #4f8ef7)',
-                orb2: 'radial-gradient(circle, #10b981, transparent)',
-                borderGlow: '#22d3a0',
-                textAccent: '#6ee7b7'
-              }} />
-              <StoryCard delay={0.2} config={{
-                icon: '⚡', label: 'Reality Check',
-                value: pathReport.gaps?.[0]?.split('—')[0]?.trim().slice(0, 38) || '—',
-                badge: 'Watch Out',
-                badgeIcon: '🔥',
-                bg: 'linear-gradient(145deg, #2e1a00 0%, #281500 60%, #3a1a00 100%)',
-                orb1: 'radial-gradient(circle, #fbbf24, #f97316)',
-                orb2: 'radial-gradient(circle, #f59e0b, transparent)',
-                borderGlow: '#fbbf24',
-                textAccent: '#fde68a'
-              }} />
-              <StoryCard delay={0.25} config={{
-                icon: '🚀', label: 'Emerging Role',
-                value: pathReport.emerging_roles?.[0]?.title || '—',
-                badge: '2026+',
-                badgeIcon: '🌐',
-                bg: 'linear-gradient(145deg, #2e0d1f 0%, #280a1a 60%, #3a0d2e 100%)',
-                orb1: 'radial-gradient(circle, #ec4899, #8b5cf6)',
-                orb2: 'radial-gradient(circle, #f472b6, transparent)',
-                borderGlow: '#ec4899',
-                textAccent: '#f9a8d4'
-              }} />
-            </div>
-          </div>
-
-          {/* ═══════════════════════════════════════════ */}
-          {/* DASHBOARD STAT STRIP */}
-          {/* ═══════════════════════════════════════════ */}
-          <DashboardStatStrip pathReport={pathReport} />
-
-          {/* ═══════════════════════════════════════════ */}
-          {/* PERSONALITY ARCHETYPE HERO CARD */}
-          {/* ═══════════════════════════════════════════ */}
-          {pathReport.archetype && (
-            <motion.div
-              initial={{ opacity: 0, y: 15 }}
-              animate={{ opacity: 1, y: 0 }}
-              transition={{ duration: 0.3, delay: 0.1 }}
-              className="glass-card rounded-[24px] p-6 mb-6 border border-[rgba(108,99,255,0.15)] bg-gradient-to-br from-[rgba(108,99,255,0.05)] to-[rgba(79,142,247,0.05)]"
+            <button
+              type="button"
+              onClick={exportCard}
+              disabled={exporting}
+              className="px-4 py-2 rounded-full liquid-glass-pill hover:border-[#60a5fa] text-xs font-semibold text-white min-h-[44px] disabled:opacity-50"
             >
-              <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4 mb-4">
-                <div className="flex items-center gap-3">
-                  <span className="text-[40px]">{ARCHETYPE_EMOJIS[pathReport.archetype.name] || '🧠'}</span>
-                  <div>
-                    <span className="font-dm text-[11px] font-bold text-purple uppercase tracking-[1.5px]">Your Career Vibe</span>
-                    <h2 className="font-sora text-[22px] font-bold text-white leading-tight">{pathReport.archetype.name}</h2>
-                  </div>
-                </div>
-                {/* Visual badge */}
-                <div className="bg-[rgba(108,99,255,0.1)] border border-[rgba(108,99,255,0.25)] rounded-full px-3 py-1 font-mono text-[10px] text-[#9b8eff] tracking-[1.5px] uppercase">
-                  ⚡ 2026 Core Vibe
-                </div>
-              </div>
-              <p className="font-dm text-[14px] text-[rgba(240,242,255,0.85)] leading-relaxed mb-4">
-                {pathReport.archetype.description}
-              </p>
-              <div className="bg-[rgba(255,255,255,0.02)] border border-[rgba(255,255,255,0.05)] rounded-[14px] p-4 text-[13px] font-dm text-[rgba(240,242,255,0.65)] leading-relaxed">
-                <strong className="text-white">Why you fit this category:</strong> {pathReport.archetype.why_match}
-              </div>
-            </motion.div>
-          )}
+              {exporting ? 'Exporting...' : 'Export Card'}
+            </button>
 
-          {/* ═══════════════════════════════════════════ */}
-          {/* CONFIDENCE CHECK & CHECKS TO LEVEL UP */}
-          {/* ═══════════════════════════════════════════ */}
-          {pathReport.confidence_score && (
-            <motion.div
-              initial={{ opacity: 0, y: 15 }}
-              animate={{ opacity: 1, y: 0 }}
-              transition={{ duration: 0.3, delay: 0.15 }}
-              className="glass-card rounded-[20px] p-6 mb-6 border border-[rgba(108,99,255,0.06)] grid grid-cols-1 md:grid-cols-3 gap-6"
+            <button
+              type="button"
+              onClick={() => window.print()}
+              className="px-4 py-2 rounded-full liquid-glass-pill hover:border-[#60a5fa] text-xs font-semibold text-white min-h-[44px]"
             >
-              <div className="flex flex-col items-center justify-center text-center border-r border-[rgba(255,255,255,0.06)] pr-2 max-md:border-r-0 max-md:border-b max-md:pb-6 max-md:pr-0">
-                <div className="relative flex items-center justify-center mb-2">
-                  <svg className="w-24 h-24 transform -rotate-90">
-                    <circle cx="48" cy="48" r={radius} className="stroke-[rgba(255,255,255,0.03)] fill-none stroke-[6px]" />
-                    <circle cx="48" cy="48" r={radius} className="stroke-purple fill-none stroke-[6px] transition-all duration-500 ease-out" strokeDasharray={circumference} strokeDashoffset={strokeDashoffset} strokeLinecap="round" />
-                  </svg>
-                  <span className="absolute font-sora text-[20px] font-extrabold text-white">{currentPercentage}%</span>
-                </div>
-                <h4 className="font-sora text-[14px] font-bold text-white">Confidence Level</h4>
-                <p className="font-dm text-[11px] text-[rgba(240,242,255,0.4)] mt-1">Check actions to level up</p>
-              </div>
+              Print Report
+            </button>
 
-              <div className="md:col-span-2 flex flex-col justify-between">
-                <div>
-                  <span className="font-dm text-[10px] font-bold uppercase tracking-[1.5px] text-[#fbbf24] block mb-1">Direction Analysis</span>
-                  <p className="font-dm text-[13.5px] text-[rgba(240,242,255,0.65)] leading-relaxed mb-4">
-                    {pathReport.confidence_score.explanation}
-                  </p>
-                </div>
-                
-                {/* Actions Checklist */}
-                {actionsList.length > 0 && (
-                  <div className="space-y-2">
-                    <span className="font-dm text-[11px] font-bold uppercase tracking-[1.5px] text-[rgba(240,242,255,0.45)] block mb-1">Interactive Steps to Clear Ambiguity:</span>
-                    {actionsList.map((act, index) => (
-                      <div key={index} className="flex items-start gap-2.5">
-                        <input
-                          type="checkbox"
-                          id={`action-${index}`}
-                          checked={!!checkedActions[index]}
-                          onChange={() => setCheckedActions(prev => ({ ...prev, [index]: !prev[index] }))}
-                          className="mt-0.5 w-4 h-4 rounded accent-purple bg-navy3 border-[rgba(255,255,255,0.1)] focus:ring-0 cursor-pointer"
-                        />
-                        <label
-                          htmlFor={`action-${index}`}
-                          className={`font-dm text-[12.5px] cursor-pointer transition-colors leading-snug ${
-                            checkedActions[index]
-                              ? 'text-[rgba(240,242,255,0.35)] line-through'
-                              : 'text-[rgba(240,242,255,0.85)] hover:text-white'
-                          }`}
-                        >
-                          {act}
-                        </label>
-                      </div>
-                    ))}
-                  </div>
-                )}
-              </div>
-            </motion.div>
-          )}
-
-          {/* ═══════════════════════════════════════════ */}
-          {/* FUTURE SELF SIMULATION */}
-          {/* ═══════════════════════════════════════════ */}
-          {pathReport.future_self && (
-            <motion.div
-              initial={{ opacity: 0, y: 15 }}
-              animate={{ opacity: 1, y: 0 }}
-              transition={{ duration: 0.3, delay: 0.2 }}
-              className="glass-card rounded-[20px] p-6 mb-6 border border-[rgba(236,72,153,0.15)] bg-gradient-to-br from-[rgba(236,72,153,0.04)] to-transparent"
+            <button
+              type="button"
+              onClick={() => {
+                sessionStorage.setItem('skope_retake_active', 'true')
+                sessionStorage.setItem('skope_assessment_started', 'true')
+                navigate('/form')
+              }}
+              className="btn-nayo-emerald text-xs min-h-[44px]"
             >
-              <div className="flex items-center gap-2.5 mb-4">
-                <span className="text-[22px]">🔮</span>
-                <div>
-                  <span className="font-dm text-[11px] font-bold text-pink uppercase tracking-[1.5px]">Future Self Simulation</span>
-                  <h3 className="font-sora text-[17px] font-bold text-white">A Day in Your Life at 30</h3>
-                </div>
-              </div>
-              <p className="font-dm text-[13.5px] text-[rgba(240,242,255,0.75)] leading-[1.75] italic whitespace-pre-line bg-[rgba(5,5,10,0.45)] p-4 rounded-[14px] border border-[rgba(255,255,255,0.03)] font-light">
-                {pathReport.future_self.story}
-              </p>
-            </motion.div>
-          )}
-
-          {/* ═══════════════════════════════════════════ */}
-          {/* KEY INSIGHT — Hero card */}
-          {/* ═══════════════════════════════════════════ */}
-          <div className="relative rounded-[18px] p-[1px] mb-5 animate-fadeUp overflow-hidden" style={{ animationDelay: '0.1s', background: 'linear-gradient(135deg, rgba(79,142,247,0.4), rgba(139,92,246,0.4))' }}>
-            <div className="bg-[#0c1019] rounded-[17px] p-6 sm:p-7">
-              <div className="flex items-center gap-2 mb-3">
-                <div className="w-6 h-6 rounded-[7px] flex items-center justify-center bg-[rgba(79,142,247,0.2)]">
-                  <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="#4f8ef7" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round">
-                    <circle cx="12" cy="12" r="10"/><line x1="12" y1="8" x2="12" y2="12"/><line x1="12" y1="16" x2="12.01" y2="16"/>
-                  </svg>
-                </div>
-                <span className="font-dm text-[10px] font-bold uppercase tracking-[2px] text-blue">Key Insight</span>
-              </div>
-              <p className="font-sora text-[18px] sm:text-[22px] font-semibold text-white leading-[1.45] tracking-[-0.3px]">
-                "{pathReport.key_insight}"
-              </p>
-            </div>
+              Retake Check-In ↗
+            </button>
           </div>
+        </header>
 
-          {/* ═══════════════════════════════════════════ */}
-          {/* KEY PERSPECTIVE */}
-          {/* ═══════════════════════════════════════════ */}
-          {(pathReport.key_perspective || pathReport.wide_perspective) && (
-            <div className="glass-card rounded-[16px] p-5 sm:p-6 mb-5 border-l-[3px] border-l-[#fbbf24] animate-fadeUp" style={{ animationDelay: '0.15s' }}>
-              <div className="flex items-center gap-2 mb-3">
-                <div className="w-6 h-6 rounded-[7px] flex items-center justify-center bg-[rgba(251,191,36,0.12)]">
-                  <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="#fbbf24" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round">
-                    <path d="M9.5 2A2.5 2.5 0 017 4.5v0A2.5 2.5 0 014.5 7v0A2.5 2.5 0 012 9.5v5A2.5 2.5 0 004.5 17v0A2.5 2.5 0 007 19.5v0A2.5 2.5 0 009.5 22h5a2.5 2.5 0 002.5-2.5v0A2.5 2.5 0 0019.5 17v0A2.5 2.5 0 0022 14.5v-5A2.5 2.5 0 0019.5 7v0A2.5 2.5 0 0017 4.5v0A2.5 2.5 0 0014.5 2z"/>
-                  </svg>
-                </div>
-                <span className="font-dm text-[10px] font-bold uppercase tracking-[2px] text-[#fbbf24]">The Real Perspective</span>
-              </div>
-              <p className="font-dm text-[14px] text-[rgba(240,242,255,0.6)] leading-[1.7] italic">
-                "{pathReport.key_perspective || pathReport.wide_perspective}"
-              </p>
-            </div>
-          )}
-
-          {/* ═══════════════════════════════════════════ */}
-          {/* WHAT-IF SIMULATOR */}
-          {/* ═══════════════════════════════════════════ */}
-          <div data-noprint className="glass-card rounded-[20px] p-6 mb-6 border border-[rgba(79,142,247,0.15)] bg-gradient-to-br from-[rgba(79,142,247,0.03)] to-transparent">
-            <div className="flex items-center justify-between gap-4 mb-4">
-              <div className="flex items-center gap-2.5">
-                <span className="text-[20px]">🎛️</span>
-                <div>
-                  <span className="font-dm text-[10px] font-bold uppercase tracking-[1.5px] text-blue">Decision Modeler</span>
-                  <h3 className="font-sora text-[16px] font-bold text-white">What-If Simulation Engine</h3>
-                </div>
-              </div>
-              {reportHistory.length > 0 && (
-                <button
-                  onClick={handleUndoWhatIf}
-                  className="font-dm text-[11px] font-semibold text-[#fbbf24] px-2.5 py-1 rounded bg-[rgba(251,191,36,0.08)] border border-[rgba(251,191,36,0.2)] hover:bg-[rgba(251,191,36,0.15)] transition-colors cursor-pointer"
-                >
-                  ↩ Undo Shift
-                </button>
-              )}
-            </div>
-
-            <p className="font-dm text-[13px] text-[rgba(240,242,255,0.6)] leading-relaxed mb-4">
-              Simulate changes in your roadmap. Clicks will trigger a fast AI recalculation mapping new options.
-            </p>
-
-            <div className="flex flex-wrap gap-2 mb-4">
-              {[
-                { label: 'Switch to Humanities / Liberal Arts 🎨', value: 'What if I switch to Humanities or Liberal Arts?' },
-                { label: 'Prioritize Starting Salary over everything 💰', value: 'What if starting salary is my absolute priority?' },
-                { label: 'Study Design or Tech Abroad ✈️', value: 'What if I want to study design abroad after class 12?' },
-                { label: 'If I don\'t clear JEE Advanced 📉', value: 'What if I don\'t clear JEE Advanced and must seek non-IIT backups?' }
-              ].map((s, idx) => (
-                <button
-                  key={idx}
-                  onClick={() => runWhatIf(s.value)}
-                  className="font-dm text-[11.5px] text-[rgba(240,242,255,0.65)] bg-navy3 border border-[rgba(255,255,255,0.08)] px-3 py-1.5 rounded-full hover:border-[#6c63ff] hover:text-white transition-colors cursor-pointer"
-                >
-                  {s.label}
-                </button>
-              ))}
-            </div>
-
-            <div className="flex gap-2">
-              <input
-                type="text"
-                placeholder="Type custom scenario (e.g. 'What if I want to do game design?')..."
-                value={simulationScenario}
-                onChange={(e) => setSimulationScenario(e.target.value)}
-                onKeyDown={(e) => e.key === 'Enter' && runWhatIf()}
-                className="flex-1 bg-navy3 border border-[rgba(255,255,255,0.08)] rounded-[12px] px-4 py-2.5 text-white font-dm text-[13px] outline-none focus:border-[#6c63ff] transition-colors placeholder:text-[rgba(240,242,255,0.25)]"
-              />
+        {/* Tab Bar */}
+        <nav aria-label="Report sections" className="py-5 flex items-center gap-2 overflow-x-auto no-print">
+          {tabs.map((tab) => {
+            const isActive = activeTab === tab.id
+            return (
               <button
-                onClick={() => runWhatIf()}
-                className="font-sora text-[12.5px] font-semibold bg-gradient-to-r from-blue to-purple text-white px-4 py-2.5 rounded-[12px] border-none cursor-pointer hover:opacity-95 transition-opacity"
-              >
-                Model Path →
-              </button>
-            </div>
-          </div>
-
-          {/* ═══════════════════════════════════════════ */}
-          {/* PROFILE SUMMARY */}
-          {/* ═══════════════════════════════════════════ */}
-          <div className="glass-card rounded-[16px] p-5 sm:p-6 mb-5 animate-fadeUp" style={{ animationDelay: '0.2s' }}>
-            <span className="font-dm text-[10px] font-bold uppercase tracking-[2px] text-[rgba(240,242,255,0.35)] block mb-3">About You</span>
-            <p className="font-dm text-[14px] text-[rgba(240,242,255,0.55)] leading-[1.75]">
-              {pathReport.profile_summary}
-            </p>
-          </div>
-
-          {/* ═══════════════════════════════════════════ */}
-          {/* STRENGTHS & GAPS — Side by side pills */}
-          {/* ═══════════════════════════════════════════ */}
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5 mb-6 animate-fadeUp" style={{ animationDelay: '0.25s' }}>
-            <div className="glass-card rounded-[16px] p-5">
-              <div className="flex items-center gap-2 mb-4">
-                <div className="w-2 h-2 rounded-full bg-[#6bcb77]" />
-                <span className="font-dm text-[10px] font-bold uppercase tracking-[2px] text-[#6bcb77]">Strengths</span>
-              </div>
-              <ul className="space-y-2.5">
-                {pathReport.strengths?.map((s, i) => (
-                  <li key={i} className="font-dm text-[13px] text-[rgba(240,242,255,0.65)] flex items-start gap-2.5 leading-[1.5]">
-                    <span className="text-[#6bcb77] shrink-0 mt-0.5 text-[11px]">✓</span>
-                    <span>{s}</span>
-                  </li>
-                ))}
-              </ul>
-            </div>
-
-            <div className="glass-card rounded-[16px] p-5">
-              <div className="flex items-center gap-2 mb-4">
-                <div className="w-2 h-2 rounded-full bg-[#ff6b6b]" />
-                <span className="font-dm text-[10px] font-bold uppercase tracking-[2px] text-[#ff6b6b]">Gaps to Watch</span>
-              </div>
-              <ul className="space-y-2.5">
-                {pathReport.gaps?.map((g, i) => (
-                  <li key={i} className="font-dm text-[13px] text-[rgba(240,242,255,0.65)] flex items-start gap-2.5 leading-[1.5]">
-                    <span className="text-[#ff6b6b] shrink-0 mt-0.5 text-[11px]">!</span>
-                    <span>{g}</span>
-                  </li>
-                ))}
-              </ul>
-            </div>
-          </div>
-
-          {/* ═══════════════════════════════════════════ */}
-          {/* 30-DAY ACTION PLAN */}
-          {/* ═══════════════════════════════════════════ */}
-          <ActionPlanSection pathReport={pathReport} />
-
-          {/* ═══════════════════════════════════════════ */}
-          {/* TAB NAVIGATION — Careers / Colleges / Courses */}
-          {/* ═══════════════════════════════════════════ */}
-          <div className="flex gap-1 p-1 bg-[rgba(15,19,32,0.8)] rounded-[12px] border border-[rgba(79,142,247,0.1)] mb-6 animate-fadeUp" style={{ animationDelay: '0.3s' }}>
-            {[
-              { key: 'careers', label: `Careers (${pathReport.careers?.length || 0})` },
-              { key: 'colleges', label: `Colleges (${pathReport.colleges?.length || 0})` },
-              { key: 'courses', label: `Courses (${(pathReport.recommended_courses?.length || 0) + (pathReport.hidden_courses?.length || 0)})` }
-            ].map(tab => (
-              <button
-                key={tab.key}
-                onClick={() => setActiveTab(tab.key)}
-                className={`flex-1 font-sora text-[12px] sm:text-[13px] font-semibold py-2.5 rounded-[10px] border-none cursor-pointer transition-all duration-200
-                  ${activeTab === tab.key
-                    ? 'bg-[rgba(79,142,247,0.15)] text-white shadow-[0_2px_10px_rgba(79,142,247,0.1)]'
-                    : 'bg-transparent text-[rgba(240,242,255,0.4)] hover:text-[rgba(240,242,255,0.6)]'
-                  }`}
+                key={tab.id}
+                type="button"
+                onClick={() => setActiveTab(tab.id)}
+                className={`px-4 py-2.5 rounded-full text-xs sm:text-sm font-semibold whitespace-nowrap transition-all min-h-[44px] ${
+                  isActive
+                    ? 'bg-gradient-to-r from-[#2563eb] to-[#60a5fa] text-white shadow-lg'
+                    : 'liquid-glass-pill text-[#e2e8f0] hover:text-white hover:border-[#60a5fa]/60'
+                }`}
               >
                 {tab.label}
               </button>
-            ))}
-          </div>
+            )
+          })}
+        </nav>
 
-          {/* ─── Tab Content — Careers ─── */}
-          <div className={activeTab === 'careers' ? 'block mb-8' : 'hidden mb-8'}>
-            <SectionHeader tag="Your Matches" title="Career Paths" delay={0.32} />
-            <div className="grid grid-cols-1 gap-3.5 mb-6">
-              {pathReport.careers?.map((career, i) => (
-                <CareerCardRedesigned key={i} career={career} index={i} />
-              ))}
-            </div>
-
-            {/* Tinder-style Career Swipe widget */}
-            {pathReport.hidden_careers && pathReport.hidden_careers.length > 0 && (
-              <div data-noprint className="mt-8 mb-6">
-                <SectionHeader tag="Discovery Deck" title="Swipe New Opportunities" />
-                <TinderSwipeDeck
-                  additionalCareers={pathReport.hidden_careers}
-                  onSwipeRight={(c) => {
-                    setLikedCareers(prev => [...prev, c])
-                    sendChat(`I swiped right on the career: "${c.title}". Tell me how I can prepare for it.`)
-                  }}
-                  onSwipeLeft={(c) => console.log('Swiped pass on', c.title)}
-                />
-                
-                {likedCareers.length > 0 && (
-                  <div className="mt-4 p-4 glass-card rounded-[14px]">
-                    <span className="font-dm text-[11px] font-bold text-green uppercase tracking-[1px] block mb-2">⭐ Careers you liked:</span>
-                    <div className="flex flex-wrap gap-2">
-                      {likedCareers.map((c, idx) => (
-                        <span key={idx} className="font-dm text-[12px] bg-[rgba(34,211,160,0.1)] text-[#22d3a0] px-3 py-1 rounded-full border border-[rgba(34,211,160,0.25)]">
-                          {c.title}
-                        </span>
-                      ))}
-                    </div>
-                  </div>
-                )}
+        {(actionError || regenerating || whatIfLoading || upgradingReport) && (
+          <div className="mb-6 no-print">
+            {(regenerating || whatIfLoading || upgradingReport) && (
+              <div className="rounded-2xl liquid-glass-card border-[#2563eb]/40 text-white px-5 py-3.5 text-sm flex items-center gap-3">
+                <span className="w-4 h-4 rounded-full border-2 border-[#60a5fa] border-t-transparent animate-spin" aria-hidden="true" />
+                <span>
+                  {upgradingReport
+                    ? 'Upgrading your existing PathReport to the modernized 15-part format...'
+                    : whatIfLoading
+                      ? 'Recomputing your 15 colleges and career paths...'
+                      : 'Rewriting your report tone...'}
+                </span>
+              </div>
+            )}
+            {actionError && (
+              <div role="alert" className="rounded-2xl bg-red-500/15 border border-red-400/35 px-5 py-3 text-sm text-red-100">
+                {actionError}
               </div>
             )}
           </div>
+        )}
 
-          {/* ─── Tab Content — Colleges ─── */}
-          <div className={activeTab === 'colleges' ? 'block mb-8' : 'hidden mb-8'}>
-            <SectionHeader tag="Filtered for You" title="College Recommendations" delay={0.32} />
-            <div className="grid grid-cols-1 gap-3">
-              {pathReport.colleges?.map((college, i) => (
-                <CollegeCardRedesigned
-                  key={i}
-                  college={college}
-                  index={i}
-                  isShortlisted={shortlistedColleges.some(c => c.name === college.name)}
-                  onToggleShortlist={handleToggleShortlist}
-                />
-              ))}
-            </div>
-          </div>
-
-          {/* ─── Tab Content — Courses ─── */}
-          <div className={activeTab === 'courses' ? 'block mb-8' : 'hidden mb-8'}>
-            {pathReport.recommended_courses?.length > 0 && (
-              <div className="mb-8">
-                <SectionHeader tag="What to Study" title="Standard Recommended Courses" delay={0.32} />
-                <div className="grid grid-cols-1 gap-3">
-                  {pathReport.recommended_courses.map((course, i) => (
-                    <div key={i} className="glass-card rounded-[16px] p-5">
-                      <div className="flex items-start justify-between gap-3 mb-2">
-                        <h4 className="font-sora text-[15px] font-bold text-white leading-snug">{course.course_name}</h4>
-                        <span className={`shrink-0 font-dm text-[9px] font-bold uppercase tracking-[1px] px-2.5 py-1 rounded-full border whitespace-nowrap
-                          ${course.ai_relevance?.toLowerCase().includes('proof')
-                            ? 'text-[#6bcb77] bg-[rgba(107,203,119,0.1)] border-[rgba(107,203,119,0.25)]'
-                            : course.ai_relevance?.toLowerCase().includes('augment')
-                              ? 'text-blue bg-[rgba(79,142,247,0.1)] border-[rgba(79,142,247,0.25)]'
-                              : 'text-[rgba(240,242,255,0.5)] bg-[rgba(240,242,255,0.05)] border-[rgba(240,242,255,0.15)]'
-                          }`}>
-                          {course.ai_relevance}
-                        </span>
-                      </div>
-                      <div className="flex flex-wrap items-center gap-x-4 gap-y-1 mb-2">
-                        <span className="font-dm text-[12px] text-[rgba(240,242,255,0.45)]">📍 {course.offered_at}</span>
-                        <span className="font-dm text-[12px] text-[rgba(240,242,255,0.45)]">⏱ {course.duration}</span>
-                      </div>
-                      <p className="font-dm text-[13px] text-[rgba(240,242,255,0.55)] leading-relaxed">{course.why_this_course}</p>
-                    </div>
-                  ))}
-                </div>
-              </div>
-            )}
-
-            {pathReport.hidden_courses?.length > 0 && (
-              <div className="mb-8">
-                <SectionHeader tag="Niche & High Demand" title="Hidden Gem Fields" delay={0.32} />
-                <div className="grid grid-cols-1 gap-4">
-                  {pathReport.hidden_courses.map((course, i) => (
-                    <div key={i} className="glass-card rounded-[16px] p-5 border-l-[3px] border-l-[#fbbf24]">
-                      <div className="flex items-start justify-between gap-3 mb-2">
-                        <div className="min-w-0">
-                          <span className="font-dm text-[10px] font-bold uppercase tracking-[1.5px] text-[#fbbf24] mb-1 block">💎 Niche Course</span>
-                          <h4 className="font-sora text-[15px] font-bold text-white leading-snug truncate">{course.course_name} ({course.field})</h4>
-                        </div>
-                        {course.starting_salary && (
-                          <div className="text-right shrink-0">
-                            <span className="font-sora text-[14px] font-semibold text-[#6bcb77]">{course.starting_salary}</span>
-                            <span className="font-dm text-[10px] text-[rgba(240,242,255,0.3)] block">starting</span>
-                          </div>
-                        )}
-                      </div>
-                      <div className="flex flex-wrap items-center gap-x-4 gap-y-1 mb-2 font-dm text-[12px] text-[rgba(240,242,255,0.45)]">
-                        <span>📍 Best Institute: {course.offered_at}</span>
-                        <span>🔑 Entrance Path: {course.how_to_enter}</span>
-                      </div>
-                      <p className="font-dm text-[13px] text-[rgba(240,242,255,0.55)] leading-relaxed mb-3">
-                        <strong className="text-white">Why it's hidden:</strong> {course.why_nobody_knows}
-                      </p>
-                      <div className="bg-[rgba(79,142,247,0.04)] border border-[rgba(79,142,247,0.1)] rounded-[10px] p-3.5 text-[12px] font-dm space-y-1 text-[rgba(240,242,255,0.7)]">
-                        <div>
-                          <span className="text-blue font-bold">Market Demand:</span> {course.market_demand}
-                        </div>
-                        <div>
-                          <span className="text-blue font-bold">Why it fits you:</span> {course.why_this_student}
-                        </div>
-                      </div>
-                    </div>
-                  ))}
-                </div>
-              </div>
-            )}
-          </div>
-
-          {/* ═══════════════════════════════════════════ */}
-          {/* PROFILE EVOLUTION ROADMAP */}
-          {/* ═══════════════════════════════════════════ */}
-          <ProfileTimelineTracker pathReport={pathReport} />
-
-          {/* ═══════════════════════════════════════════ */}
-          {/* EMERGING ROLES */}
-          {/* ═══════════════════════════════════════════ */}
-          {pathReport.emerging_roles?.length > 0 && (
-            <div className="mb-10 animate-fadeUp" style={{ animationDelay: '0.35s' }}>
-              <SectionHeader tag="Future Outlook" title="Emerging Roles for You" delay={0.35} />
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
-                {pathReport.emerging_roles.map((role, i) => (
-                  <div key={i} className="glass-card rounded-[16px] p-5 flex flex-col justify-between border-t-[3px] border-t-purple">
-                    <div>
-                      <div className="flex items-center gap-2 mb-3">
-                        <span className="text-[16px]">🚀</span>
-                        <h4 className="font-sora text-[15px] font-bold text-white">{role.title}</h4>
-                      </div>
-                      <p className="font-dm text-[13px] text-[rgba(240,242,255,0.55)] leading-relaxed mb-4">{role.description}</p>
-                    </div>
-                    <div className="bg-[rgba(139,92,246,0.06)] border border-[rgba(139,92,246,0.15)] rounded-[10px] px-3.5 py-2.5">
-                      <span className="font-dm text-[12px] text-[#c084fc] leading-relaxed block">
-                        💡 <strong className="text-white">Why relevant:</strong> {role.why_relevant}
-                      </span>
-                    </div>
-                  </div>
-                ))}
-              </div>
-            </div>
-          )}
-
-          {/* ═══════════════════════════════════════════ */}
-          {/* AI COUNSELLOR CHAT */}
-          {/* ═══════════════════════════════════════════ */}
-          <div data-noprint className="animate-fadeUp" style={{ animationDelay: '0.4s' }}>
-            <SectionHeader tag="Keep Going" title="Ask your AI Counsellor" delay={0.4} />
-
-            <div className="relative rounded-3xl border border-white/10 bg-neutral-900/60 backdrop-blur-[16px] overflow-hidden transition-all duration-300">
-              {/* Lighting highlight borders */}
-              <div className="absolute inset-0 border-white/20 border rounded-3xl pointer-events-none" style={{ maskImage: 'linear-gradient(135deg, white, transparent 60%)', WebkitMaskImage: 'linear-gradient(135deg, white, transparent 60%)' }} />
-              <div className="absolute inset-0 border-white/10 border rounded-3xl pointer-events-none" style={{ maskImage: 'linear-gradient(135deg, transparent 60%, white)', WebkitMaskImage: 'linear-gradient(135deg, transparent 60%, white)' }} />
-              
-              {/* Box shadow glow overlay */}
-              <div className="pointer-events-none absolute inset-0 rounded-3xl shimmer" style={{ boxShadow: 'inset 0 0 0 1px rgba(255,255,255,0.06), 0 40px 120px rgba(59,130,246,0.15)' }}></div>
-
-              {/* Chat Header */}
-              <div className="flex items-center justify-between px-6 py-3 border-b border-white/5 bg-zinc-950/40 relative z-10">
-                <div className="flex items-center gap-3">
-                  <div className="relative">
-                    <div
-                      className="w-8 h-8 rounded-full bg-cover ring-white/10 ring-1 animate-floatSlow"
-                      style={{
-                        backgroundImage: `url('https://hoirqrkdgbmvpwutwuwj-all.supabase.co/storage/v1/object/public/assets/assets/fc36a88f-5106-416e-82ac-ea0cd24cf358_320w.webp')`,
-                        animationDuration: '7s'
-                      }}
-                    />
-                    <span className="absolute -bottom-0.5 -right-0.5 w-2.5 h-2.5 rounded-full bg-blue-400 border border-[#0A0A0F]" />
-                  </div>
-                  <div>
-                    <div className="font-sora text-[13.5px] font-semibold text-white">Skope AI Counsellor</div>
-                    <div className="flex items-center gap-1.5 mt-0.5">
-                      <span className="inline-flex items-center gap-1.5 text-[10px] text-blue-200 bg-blue-900/30 rounded-full px-2.5 py-0.5 ring-1 ring-blue-700">
-                        <span className="w-1.5 h-1.5 rounded-full bg-blue-400 animate-breathe" />
-                        {chatLoading ? 'Thinking' : 'Active'}
-                      </span>
-                    </div>
-                  </div>
-                </div>
-              </div>
-
-              {/* Messages */}
-              <div className="max-h-[400px] overflow-y-auto p-5 flex flex-col gap-3 relative z-10">
-                <ChatMessage message={{
-                  role: 'assistant',
-                  content: "Your PathReport is loaded. Ask me anything — compare colleges, dig into a career, clarify exams, or update something you forgot to mention. I'll adjust your recommendations."
-                }} />
-
-                {chatHistory.map((msg, i) => (
-                  <ChatMessage 
-                    key={i} 
-                    message={msg} 
-                    isLatest={i === chatHistory.length - 1} 
-                    onType={handleChatScroll} 
-                  />
-                ))}
-
-                {chatLoading && (
-                  <div className="flex justify-start">
-                    <div className="bg-neutral-900 ring-1 ring-white/10 rounded-[14px_14px_14px_4px] px-3.5 py-2 flex items-center gap-2">
-                      <span className="font-dm text-[11px] text-neutral-400">Thinking</span>
-                      <span className="typing-dots inline-flex items-center gap-1">
-                        <span className="typing-dot" />
-                        <span className="typing-dot" />
-                        <span className="typing-dot" />
-                      </span>
-                    </div>
-                  </div>
-                )}
-
-                <div ref={messagesEndRef} />
-              </div>
-
-              {/* Chips */}
-              {showChips && (
-                <div className="px-5 pb-3 flex flex-wrap gap-2 relative z-10">
-                  {chips.map((chip, i) => (
-                    <button
-                      key={i}
-                      onClick={() => handleChipClick(chip)}
-                      className="font-dm text-[11px] text-[rgba(240,242,255,0.55)] bg-neutral-900 border border-[rgba(79,142,247,0.12)] rounded-full px-3.5 py-1.5 cursor-pointer hover:border-blue hover:text-blue transition-all duration-200"
-                    >
-                      {chip}
-                    </button>
-                  ))}
-                </div>
-              )}
-
-              {/* Input */}
-              <div className="shrink-0 border-t border-white/5 bg-zinc-950/60 px-6 py-4 relative z-10">
-                <div className="flex items-center gap-3">
-                  <div className="flex-1 flex items-center bg-neutral-900/90 rounded-full ring-1 ring-white/10 px-4 py-1 focus-within:ring-blue-400/50 focus-within:ring-1 transition-all duration-200">
-                    <svg className="w-3.5 h-3.5 text-neutral-400 animate-tilt mr-2.5 shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5">
-                      <path d="M12 5v14M5 12h14" />
-                    </svg>
-                    <textarea
-                      ref={textareaRef}
-                      className="flex-1 bg-transparent border-none text-white font-dm text-[13.5px] outline-none placeholder:text-neutral-500 resize-none leading-relaxed pt-1.5"
-                      rows={1}
-                      style={{ maxHeight: '80px' }}
-                      placeholder="Ask anything about your PathReport..."
-                      value={chatInput}
-                      onChange={(e) => { setChatInput(e.target.value); handleTextareaResize(e) }}
-                      onKeyDown={handleKeyDown}
-                    />
-                  </div>
-                  <button
-                    onClick={() => sendChat()}
-                    disabled={chatLoading || !chatInput.trim()}
-                    className="px-4 py-2 text-xs font-semibold rounded-full text-white ring-1 ring-blue-400 shadow-[0_6px_18px_rgba(59,130,246,0.35)] animate-glowPulse disabled:opacity-30 disabled:cursor-not-allowed shrink-0 transition-transform active:scale-95"
-                    style={{ background: 'linear-gradient(45deg, #06b6d4, #3b82f6, #2563eb)' }}
+        <div className="no-print">
+          {/* TAB 1: OVERVIEW */}
+          {activeTab === 'overview' && (
+            <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
+              {/* LEFT COLUMN */}
+              <div className="lg:col-span-4 space-y-5">
+                <div className="rounded-[28px] border border-white/15 bg-white/[0.02] p-2.5">
+                  <div
+                    className="rounded-[20px] border border-white/15 p-6"
+                    style={{
+                      background:
+                        'radial-gradient(80% 70% at 80% 10%, rgba(37, 99, 235, 0.2), rgba(7, 21, 29, 0.96) 72%)'
+                    }}
                   >
-                    Send
+                    <div className="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-[#2563eb]/20 border border-[#2563eb]/40 mb-5">
+                      <span className="text-xs font-semibold text-[#60a5fa]">
+                        {report.archetype?.name || 'Custom Profile'}
+                      </span>
+                    </div>
+
+                    <p className="text-6xl font-bold tracking-tight text-white leading-none">
+                      {headlineScore}%
+                    </p>
+                    <p className="text-xs sm:text-sm font-medium text-[#cbd5e1] mt-2">
+                      {report.confidence_score
+                        ? 'Direction Confidence Score'
+                        : `Preparedness: ${report.preparedness_reality?.label || 'Calibrated'}`}
+                    </p>
+
+                    <p className="text-[15px] text-[#f1f5f9] leading-relaxed mt-4">
+                      {report.profile_summary}
+                    </p>
+                  </div>
+                </div>
+
+                {/* Blue & White Report Activity Card */}
+                <div className="rounded-[28px] bg-gradient-to-br from-[#1e3a8a] to-[#2563eb] text-white p-6 shadow-xl border border-[#60a5fa]/35">
+                  <div className="flex items-center justify-between mb-5">
+                    <span className="text-sm font-bold tracking-tight">Report Activity</span>
+                    <span className="px-3 py-1 rounded-full bg-white text-[#1d4ed8] font-mono text-[11px] font-bold">
+                      Verified
+                    </span>
+                  </div>
+                  <div className="grid grid-cols-3 gap-3">
+                    <div className="rounded-2xl bg-white/10 border border-white/20 px-2.5 py-3.5 flex flex-col items-center justify-center text-center">
+                      <p className="text-2xl sm:text-3xl font-bold leading-none mb-1.5">{colleges.length}</p>
+                      <p className="text-[11.5px] font-semibold text-blue-100 uppercase tracking-wider">Colleges</p>
+                    </div>
+                    <div className="rounded-2xl bg-white/10 border border-white/20 px-2.5 py-3.5 flex flex-col items-center justify-center text-center">
+                      <p className="text-2xl sm:text-3xl font-bold leading-none mb-1.5">{careers.length}</p>
+                      <p className="text-[11.5px] font-semibold text-blue-100 uppercase tracking-wider">Paths</p>
+                    </div>
+                    <div className="rounded-2xl bg-white/10 border border-white/20 px-2.5 py-3.5 flex flex-col items-center justify-center text-center">
+                      <p className="text-2xl sm:text-3xl font-bold leading-none mb-1.5">{hiddenGemsCount}</p>
+                      <p className="text-[11.5px] font-semibold text-blue-100 uppercase tracking-wider">Gems</p>
+                    </div>
+                  </div>
+                </div>
+
+                {/* Strengths & Gaps */}
+                <div className="rounded-[26px] liquid-glass-card p-6 space-y-5">
+                  <div>
+                    <h2 className="font-mono text-xs uppercase tracking-wider text-[#60a5fa] font-semibold mb-2.5">
+                      Signals Working For You
+                    </h2>
+                    <ul className="space-y-2 text-[14px] text-[#f1f5f9] leading-relaxed">
+                      {(report.strengths || []).map((item, idx) => <li key={idx}>• {item}</li>)}
+                    </ul>
+                  </div>
+
+                  <div className="pt-4 border-t border-white/15">
+                    <h2 className="font-mono text-xs uppercase tracking-wider text-[#fdba74] font-semibold mb-2.5">
+                      Gaps To Close Now
+                    </h2>
+                    <ul className="space-y-2 text-[14px] text-[#f1f5f9] leading-relaxed">
+                      {(report.gaps || []).map((item, idx) => <li key={idx}>• {item}</li>)}
+                    </ul>
+                  </div>
+
+                  {Array.isArray(report.student_profile?.information_gaps) &&
+                    report.student_profile.information_gaps.length > 0 && (
+                      <div className="pt-4 border-t border-white/15">
+                        <h2 className="font-mono text-xs uppercase tracking-wider text-[#94a3b8] font-semibold mb-2">
+                          Missing Details Identified
+                        </h2>
+                        <ul className="space-y-1.5 text-[13.5px] text-[#cbd5e1] leading-relaxed">
+                          {report.student_profile.information_gaps.map((g, i) => <li key={i}>• {g}</li>)}
+                        </ul>
+                      </div>
+                    )}
+                </div>
+              </div>
+
+              {/* CENTER COLUMN */}
+              <div className="lg:col-span-5 space-y-5">
+                <div className="rounded-[28px] border border-white/15 bg-white/[0.02] p-2.5">
+                  <div
+                    className="rounded-[20px] border border-[#2563eb]/35 p-6 sm:p-7"
+                    style={{
+                      background:
+                        'radial-gradient(85% 65% at 75% 10%, rgba(37, 99, 235, 0.22), rgba(7, 21, 29, 0.98) 72%)'
+                    }}
+                  >
+                    <div className="flex items-center justify-between gap-2 mb-4">
+                      <span className="font-mono text-xs uppercase tracking-wider text-[#60a5fa] font-semibold">
+                        Reality Mirror
+                      </span>
+                      <span className="px-3 py-1 rounded-full bg-[#2563eb] text-white text-[11px] font-bold">
+                        High Priority
+                      </span>
+                    </div>
+
+                    <h2 className="font-jakarta font-bold text-2xl sm:text-3xl text-white leading-snug mb-3 tracking-[-0.02em]">
+                      {report.key_insight}
+                    </h2>
+                    <div className="text-[15px] text-[#f1f5f9] leading-relaxed mb-6">
+                      {renderFormattedText(report.key_perspective)}
+                    </div>
+
+                    <div className="flex flex-wrap items-center justify-between gap-3 pt-4 border-t border-white/15">
+                      <span className="text-xs sm:text-sm text-[#cbd5e1]">Need deeper clarification?</span>
+                      <button
+                        type="button"
+                        onClick={() => setActiveTab('counsellor')}
+                        className="btn-nayo-emerald text-xs pl-4 pr-2 py-1.5 min-h-[42px]"
+                      >
+                        <span>Ask AI Counsellor</span>
+                        <span className="w-6 h-6 rounded-full bg-white text-[#2563eb] inline-flex items-center justify-center text-[11px] font-bold" aria-hidden="true">
+                          ↗
+                        </span>
+                      </button>
+                    </div>
+                  </div>
+                </div>
+
+                {/* Final Family Answer + Financial Overview */}
+                {report.final_recommendations?.core_answer_for_family && (
+                  <div className="rounded-[26px] liquid-glass-card p-6 space-y-3">
+                    <span className="font-mono text-xs uppercase tracking-wider text-[#60a5fa] font-semibold">
+                      Bottom Line For Student &amp; Family
+                    </span>
+                    <p className="text-[15px] text-[#f1f5f9] leading-relaxed">
+                      {report.final_recommendations.core_answer_for_family}
+                    </p>
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-2 text-[13.5px]">
+                      {report.final_recommendations.best_overall_fit && (
+                        <div className="rounded-xl bg-white/[0.05] p-3 border border-white/10">
+                          <span className="font-semibold text-[#60a5fa] block mb-0.5">Best Overall Fit</span>
+                          <span className="text-[#e2e8f0]">{report.final_recommendations.best_overall_fit}</span>
+                        </div>
+                      )}
+                      {report.final_recommendations.best_affordable && (
+                        <div className="rounded-xl bg-white/[0.05] p-3 border border-white/10">
+                          <span className="font-semibold text-[#60a5fa] block mb-0.5">Best Affordable</span>
+                          <span className="text-[#e2e8f0]">{report.final_recommendations.best_affordable}</span>
+                        </div>
+                      )}
+                    </div>
+                  </div>
+                )}
+
+                {report.financial_analysis?.estimated_degree_total && (
+                  <div className="rounded-[26px] liquid-glass-card p-6 space-y-2.5">
+                    <span className="font-mono text-xs uppercase tracking-wider text-[#60a5fa] font-semibold">
+                      Full Degree Cost &amp; Funding Estimate
+                    </span>
+                    <p className="text-lg font-bold text-white">
+                      {report.financial_analysis.estimated_degree_total}
+                    </p>
+                    <p className="text-[14px] text-[#cbd5e1] leading-relaxed">
+                      {report.financial_analysis.funding_and_scholarships}
+                    </p>
+                    <p className="text-xs text-[#94a3b8]">
+                      {report.financial_analysis.realistic_recovery_outlook}
+                    </p>
+                  </div>
+                )}
+
+                {careers[0] && (
+                  <div className="rounded-[26px] liquid-glass-card p-6">
+                    <div className="flex flex-wrap items-center justify-between gap-2 mb-3">
+                      <span className="text-xs font-semibold px-3 py-1 rounded-lg bg-[#2563eb]/20 border border-[#2563eb]/40 text-[#60a5fa]">
+                        #1 Career Fit
+                      </span>
+                      <span className="font-mono text-xs font-bold text-white bg-[#2563eb] px-3 py-1 rounded-lg">
+                        {careers[0].earning_range}
+                      </span>
+                    </div>
+                    <h3 className="font-jakarta font-bold text-2xl text-white mb-2">{careers[0].title}</h3>
+                    <p className="text-[15px] text-[#f1f5f9] leading-relaxed mb-4">{careers[0].why_it_fits}</p>
+                    <button type="button" onClick={() => setActiveTab('careers')} className="text-sm font-semibold text-[#60a5fa] hover:text-white">
+                      Inspect all {careers.length} careers &amp; 4-year roadmap ↗
+                    </button>
+                  </div>
+                )}
+
+                {colleges[0] && (
+                  <div className="rounded-[26px] liquid-glass-card p-6">
+                    <div className="flex flex-wrap items-center justify-between gap-2 mb-3">
+                      <span className="text-xs font-semibold px-3 py-1 rounded-lg bg-white/10 text-white border border-white/15">
+                        Top College Match
+                      </span>
+                      <span className="font-mono text-xs text-[#e2e8f0]">{colleges[0].annual_fee}</span>
+                    </div>
+                    <h3 className="font-jakarta font-bold text-2xl text-white mb-1">{colleges[0].name}</h3>
+                    <p className="text-sm text-[#cbd5e1] mb-3">{colleges[0].location}</p>
+                    <p className="text-[15px] text-[#f1f5f9] leading-relaxed mb-4">{colleges[0].why_fits}</p>
+                    <button type="button" onClick={() => setActiveTab('colleges')} className="text-sm font-semibold text-[#60a5fa] hover:text-white">
+                      Compare all {colleges.length} colleges ↗
+                    </button>
+                  </div>
+                )}
+              </div>
+
+              {/* RIGHT COLUMN */}
+              <div className="lg:col-span-3 space-y-5 no-print">
+                <div className="rounded-[26px] liquid-glass-card p-5">
+                  <div className="flex items-center justify-between gap-2 mb-4">
+                    <h2 className="text-sm font-bold text-white">Quick What-Ifs</h2>
+                    <button
+                      type="button"
+                      onClick={() => setShowCustomWhatIf((v) => !v)}
+                      className="text-xs font-semibold text-[#60a5fa]"
+                    >
+                      {showCustomWhatIf ? 'Close' : '+ Custom'}
+                    </button>
+                  </div>
+
+                  {showCustomWhatIf && (
+                    <div className="mb-4 space-y-2">
+                      <textarea
+                        rows={2}
+                        value={customWhatIf}
+                        onChange={(e) => setCustomWhatIf(e.target.value)}
+                        placeholder="e.g. What if I only apply in Bangalore under ₹4L?"
+                        className="w-full rounded-2xl bg-[#050b18] border border-white/20 px-3 py-2 text-xs text-white focus:outline-none focus:border-[#60a5fa]"
+                      />
+                      <button
+                        type="button"
+                        onClick={() => runWhatIf(customWhatIf)}
+                        disabled={!customWhatIf.trim() || whatIfLoading}
+                        className="btn-nayo-emerald w-full text-xs min-h-[38px] disabled:opacity-45"
+                      >
+                        Run Scenario
+                      </button>
+                    </div>
+                  )}
+
+                  <div className="divide-y divide-white/15">
+                    {QUICK_WHATIFS.map((scenario, idx) => (
+                      <button
+                        key={idx}
+                        type="button"
+                        disabled={whatIfLoading}
+                        onClick={() => runWhatIf(scenario)}
+                        className="w-full py-3.5 text-left flex items-center justify-between gap-2 text-[13.5px] text-[#f1f5f9] hover:text-[#60a5fa] transition-colors disabled:opacity-45"
+                      >
+                        <span className="leading-snug">{scenario}</span>
+                        <span aria-hidden="true" className="text-[#60a5fa] shrink-0 text-xs">▶</span>
+                      </button>
+                    ))}
+                  </div>
+                </div>
+
+                <div className="rounded-[26px] liquid-glass-card p-5">
+                  <span className="inline-block px-2.5 py-0.5 rounded-full bg-[#2563eb]/15 border border-[#2563eb]/35 text-[#60a5fa] text-[11px] font-semibold mb-2">
+                    Tone Switch
+                  </span>
+                  <p className="text-base font-bold text-white mb-1">
+                    {brutallyHonest ? 'Brutally Honest: ON' : 'Balanced Reality'}
+                  </p>
+                  <p className="text-[13.5px] text-[#cbd5e1] leading-relaxed mb-4">
+                    Challenge shaky exam assumptions directly with zero sugarcoating.
+                  </p>
+                  <button
+                    type="button"
+                    onClick={handleToggleBrutallyHonest}
+                    disabled={regenerating}
+                    className="btn-nayo-emerald w-full text-xs min-h-[44px] disabled:opacity-45"
+                  >
+                    {brutallyHonest ? 'Switch to Balanced' : 'Enable Brutally Honest'}
                   </button>
                 </div>
               </div>
             </div>
-          </div>
+          )}
 
-        </div>
-      </div>
+          {/* TAB 2: CAREERS & ROADMAP */}
+          {activeTab === 'careers' && (
+            <div className="space-y-10">
+              <div className="grid grid-cols-1 md:grid-cols-3 gap-6">
+                {careers.map((career, i) => <CareerCard key={i} career={career} index={i} />)}
+              </div>
 
-      {/* SHORTLIST COUNTER FLOATING STRIP */}
-      {shortlistedColleges.length > 0 && (
-        <div data-noprint className="fixed bottom-6 left-1/2 transform -translate-x-1/2 z-40 bg-[rgba(10,10,15,0.92)] backdrop-blur-md border border-purple rounded-full px-5 py-2.5 flex items-center gap-4 shadow-[0_10px_35px_rgba(108,99,255,0.25)]">
-          <span className="font-dm text-[13px] text-white">⭐ <strong>{shortlistedColleges.length}</strong> college(s) shortlisted</span>
-          <button
-            onClick={() => {
-              sendChat(`Here is my college shortlist: ${shortlistedColleges.map(c => c.name).join(', ')}. Compare their programs, typical placements, and caution points for me.`)
-              setActiveTab('colleges')
-            }}
-            className="bg-purple text-white px-3.5 py-1.5 rounded-full font-dm text-[11px] font-semibold border-none cursor-pointer hover:bg-opacity-95 transition-opacity"
-          >
-            Compare in Chat
-          </button>
-        </div>
-      )}
-
-      {/* Share Modal Pop-up (Request 2) */}
-      {showSharePopup && (
-        <div data-noprint className="fixed inset-0 z-50 flex items-center justify-center bg-[rgba(5,7,12,0.8)] backdrop-blur-sm p-4 animate-fadeIn">
-          <div className="bg-[#0c1019] border border-[rgba(79,142,247,0.3)] rounded-[20px] p-6 max-w-[400px] w-full text-center shadow-[0_10px_40px_rgba(0,0,0,0.5)]">
-            {/* Share Icon */}
-            <div className="w-16 h-16 rounded-[18px] bg-gradient-to-br from-blue to-purple flex items-center justify-center mx-auto mb-4 shadow-[0_4px_20px_rgba(79,142,247,0.25)]">
-              <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="white" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round">
-                <path d="M4 12v8a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-8" />
-                <polyline points="16 6 12 2 8 6" />
-                <line x1="12" y1="2" x2="12" y2="15" />
-              </svg>
-            </div>
-
-            <h3 className="font-sora text-[18px] font-bold text-white mb-2">Spread the Word! 🚀</h3>
-            <p className="font-dm text-[13.5px] text-[rgba(240,242,255,0.7)] leading-[1.65] mb-6">
-              "If you like that, please share with your friends, colleagues, brother and sister siblings."
-            </p>
-
-            <div className="flex flex-col gap-2">
-              <button
-                onClick={async () => {
-                  const shareUrl = 'https://anuraggg.tech'
-                  const shareText = "Just discovered Skope — an AI counsellor that gives brutally honest career advice for Indian Class 12 students. No sugar coating. Hidden gem colleges, unknown courses, and real talk about your actual marks. Try it free."
-                  if (navigator.share) {
-                    try {
-                      await navigator.share({
-                        title: 'Skope — Brutally Honest Career Advice',
-                        text: shareText,
-                        url: shareUrl
-                      })
-                      setShowSharePopup(false)
-                    } catch (e) {
-                      console.log(e)
-                      navigate('/share')
-                    }
-                  } else {
-                    navigate('/share')
-                  }
-                }}
-                className="w-full font-sora text-[13px] font-semibold text-white py-3 rounded-[10px] cursor-pointer border-none bg-gradient-to-r from-blue to-purple hover:opacity-95 transition-opacity"
-              >
-                📤 Share Now
-              </button>
-              <button
-                onClick={() => setShowSharePopup(false)}
-                className="w-full font-dm text-[13px] font-semibold text-[rgba(240,242,255,0.4)] py-2.5 rounded-[10px] cursor-pointer border-none bg-transparent hover:text-[rgba(240,242,255,0.6)] transition-colors"
-              >
-                Maybe later
-              </button>
-            </div>
-          </div>
-        </div>
-      )}
-
-      {/* Share Instagram Story Modal (html2canvas) */}
-      {showShareStoryModal && (
-        <div data-noprint className="fixed inset-0 z-50 flex items-center justify-center bg-[rgba(5,7,12,0.85)] backdrop-blur-md p-4 animate-fadeIn">
-          <div className="bg-[#0c1019] border border-[rgba(108,99,255,0.2)] rounded-[24px] p-6 max-w-[400px] w-full flex flex-col gap-5 shadow-[0_15px_40px_rgba(0,0,0,0.6)]">
-            <div className="flex justify-between items-center">
-              <h3 className="font-sora text-[16px] font-bold text-white">Instagram Story Card</h3>
-              <button
-                onClick={() => setShowShareStoryModal(false)}
-                className="text-[rgba(240,242,255,0.4)] hover:text-white bg-transparent border-none cursor-pointer text-[18px]"
-              >
-                ✕
-              </button>
-            </div>
-
-            {/* 9:16 ratio card to screenshot */}
-            <div className="relative overflow-hidden w-[280px] h-[497px] mx-auto rounded-[20px] border border-[rgba(255,255,255,0.08)] bg-[#0A0A0F] shadow-[0_4px_30px_rgba(0,0,0,0.8)]" id="instagram-share-card">
-              {/* Glow orbs inside the share card */}
-              <div className="absolute top-[-10%] right-[-10%] w-[180px] h-[180px] rounded-full bg-gradient-to-br from-[#6c63ff] to-[#4f8ef7] opacity-20 filter blur-[30px]" />
-              <div className="absolute bottom-[-10%] left-[-10%] w-[180px] h-[180px] rounded-full bg-gradient-to-br from-[#ec4899] to-[#8b5cf6] opacity-15 filter blur-[30px]" />
-              
-              {/* Card Content */}
-              <div className="relative h-full flex flex-col justify-between p-6 z-10 text-center">
-                <div>
-                  <div className="font-sora text-[18px] font-extrabold text-white tracking-wide mb-8 inline-flex items-center justify-center gap-1 w-full">
-                    <span>Sk</span>
-                    <svg width="18" height="18" viewBox="0 0 100 100" style={{ display: 'inline-block', verticalAlign: 'middle', margin: '0 -1px' }}>
-                      <circle cx="50" cy="50" r="10" fill="#4f8ef7" />
-                      <circle cx="50" cy="50" r="25" fill="none" stroke="#4f8ef7" strokeWidth="10" />
-                      <circle cx="50" cy="50" r="45" fill="none" stroke="#4f8ef7" strokeWidth="10" />
-                    </svg>
-                    <span>pe</span>
-                  </div>
-                  
-                  <span className="font-dm text-[9px] uppercase tracking-[2px] text-pink font-bold block mb-1">My Career Vibe</span>
-                  <div className="text-[42px] mb-2">{ARCHETYPE_EMOJIS[pathReport.archetype?.name] || '🧠'}</div>
-                  <h2 className="font-sora text-[22px] font-extrabold text-white leading-tight mb-2">
-                    {pathReport.archetype?.name || 'Explorer'}
+              {report.education_roadmap && (
+                <section className="space-y-4">
+                  <h2 className="font-jakarta font-bold text-2xl sm:text-3xl text-white">
+                    4-Year Personalized Education Roadmap
                   </h2>
-                  <div className="w-10 h-[2px] bg-gradient-to-r from-[#6c63ff] to-[#4f8ef7] mx-auto mb-6" />
-                  
-                  {/* Stats list */}
-                  <div className="space-y-4 text-left max-w-[200px] mx-auto">
-                    <div className="flex flex-col">
-                      <span className="font-dm text-[9px] uppercase text-[rgba(240,242,255,0.45)]">Top Career Fit</span>
-                      <span className="font-sora text-[12px] font-semibold text-white leading-tight truncate">
-                        {pathReport.careers?.[0]?.title || '—'}
-                      </span>
-                    </div>
-                    
-                    <div className="flex flex-col">
-                      <span className="font-dm text-[9px] uppercase text-[rgba(240,242,255,0.45)]">Best Fit College</span>
-                      <span className="font-sora text-[12px] font-semibold text-white leading-tight truncate">
-                        {pathReport.colleges?.[0]?.name || '—'}
-                      </span>
-                    </div>
-                    
-                    <div className="flex flex-col">
-                      <span className="font-dm text-[9px] uppercase text-[rgba(240,242,255,0.45)]">Confidence Score</span>
-                      <span className="font-sora text-[12px] font-semibold text-[#22d3a0]">
-                        {currentPercentage}%
-                      </span>
-                    </div>
+                  <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+                    {Object.entries(report.education_roadmap).map(([yrKey, yrObj], idx) => (
+                      <div key={yrKey} className="rounded-[24px] liquid-glass-card p-5 space-y-2.5">
+                        <span className="inline-block font-mono text-xs font-bold px-3 py-1 rounded-lg bg-[#2563eb] text-white">
+                          Year 0{idx + 1}
+                        </span>
+                        <h3 className="font-bold text-base text-white">{yrObj?.focus}</h3>
+                        <ul className="space-y-1.5 text-[14px] text-[#e2e8f0] leading-relaxed">
+                          {(yrObj?.actions || []).map((act, i) => <li key={i}>• {act}</li>)}
+                        </ul>
+                      </div>
+                    ))}
                   </div>
+                </section>
+              )}
+
+              {hiddenCareers.length > 0 && (
+                <section className="space-y-4">
+                  <h2 className="font-jakarta font-bold text-2xl sm:text-3xl text-white">5 Hidden Career Roles</h2>
+                  <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-5">
+                    {hiddenCareers.map((item, idx) => (
+                      <div key={idx} className="rounded-[24px] liquid-glass-card p-6 space-y-3">
+                        <h3 className="font-bold text-lg text-white leading-snug">{item.title}</h3>
+                        {item.average_salary && (
+                          <div>
+                            <span className="inline-block font-mono text-xs bg-[#2563eb] text-white px-3 py-1 rounded-lg font-bold">
+                              {item.average_salary}
+                            </span>
+                          </div>
+                        )}
+                        <p className="text-[14.5px] text-[#f1f5f9] leading-relaxed">{item.what_they_do}</p>
+                        <p className="text-[13.5px] text-[#cbd5e1] leading-relaxed">{item.why_enjoy}</p>
+                      </div>
+                    ))}
+                  </div>
+                </section>
+              )}
+
+              {emergingRoles.length > 0 && (
+                <section className="space-y-4">
+                  <h2 className="font-jakarta font-bold text-2xl sm:text-3xl text-white">Emerging Roles</h2>
+                  <div className="grid grid-cols-1 md:grid-cols-2 gap-5">
+                    {emergingRoles.map((role, idx) => (
+                      <div key={idx} className="rounded-[26px] liquid-glass-card border-[#2563eb]/35 p-6 space-y-2.5">
+                        <div className="flex flex-wrap items-center justify-between gap-2">
+                          <h3 className="font-jakarta font-bold text-xl text-white">{role.title}</h3>
+                          {role.demand_tier && (
+                            <span className="font-mono text-xs px-2.5 py-1 rounded-lg bg-[#2563eb]/20 text-[#60a5fa]">
+                              {role.demand_tier}
+                            </span>
+                          )}
+                        </div>
+                        <p className="text-[15px] text-[#f1f5f9] leading-relaxed">{role.description}</p>
+                        <p className="text-[13.5px] text-[#60a5fa] leading-relaxed">{role.why_relevant}</p>
+                      </div>
+                    ))}
+                  </div>
+                </section>
+              )}
+
+              {report.future_self?.story && (
+                <section className="rounded-[26px] liquid-glass-card p-6 sm:p-8">
+                  <span className="font-mono text-xs uppercase tracking-wider text-[#60a5fa] font-semibold">
+                    Age 30 Snapshot · {report.future_self.career}
+                  </span>
+                  <p className="text-[15.5px] text-[#f1f5f9] leading-relaxed mt-3 whitespace-pre-line">
+                    {report.future_self.story}
+                  </p>
+                </section>
+              )}
+            </div>
+          )}
+
+          {/* TAB 3: COLLEGES (Grid / Table / Focus Views) */}
+          {activeTab === 'colleges' && (
+            <div className="space-y-6">
+              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 no-print">
+                <div className="flex flex-wrap items-center gap-2">
+                  {[
+                    { id: 'all', label: `All (${colleges.length})` },
+                    { id: 'hidden-gem', label: `Hidden Gems (${hiddenGemsCount})` },
+                    { id: 'famous', label: 'Aspirational' },
+                    { id: 'mid-tier', label: 'Mid-Tier' },
+                    { id: 'unconventional', label: 'Unconventional' },
+                    { id: 'realistic-safety', label: 'Safety' },
+                    { id: 'shortlisted', label: `Shortlisted (${shortlist.length})` }
+                  ].map((flt) => (
+                    <button
+                      key={flt.id}
+                      type="button"
+                      onClick={() => setCollegeFilter(flt.id)}
+                      className={`px-3.5 py-2 rounded-full text-xs font-semibold min-h-[38px] transition-colors ${
+                        collegeFilter === flt.id
+                          ? 'bg-[#2563eb] text-white font-bold'
+                          : 'liquid-glass-pill text-[#e2e8f0] hover:text-white'
+                      }`}
+                    >
+                      {flt.label}
+                    </button>
+                  ))}
                 </div>
-                
-                <div>
-                  <p className="font-dm text-[9px] text-[rgba(240,242,255,0.35)] mb-1">Get your PathReport at</p>
-                  <span className="font-mono text-[10px] text-blue font-semibold">anuraggg.tech</span>
+
+                <div className="flex flex-wrap items-center gap-2">
+                  <Link
+                    to="/directory"
+                    className="px-3.5 py-2 rounded-full text-xs font-semibold min-h-[38px] inline-flex items-center bg-[#2563eb]/15 border border-[#2563eb]/35 text-[#60a5fa] hover:bg-[#2563eb] hover:text-white transition-colors no-underline"
+                  >
+                    All-India Explorer ↗
+                  </Link>
+                  {[
+                    { id: 'grid', label: 'Cards' },
+                    { id: 'table', label: 'Compare Table' },
+                    { id: 'focus', label: 'Focus View' }
+                  ].map((mode) => (
+                    <button
+                      key={mode.id}
+                      type="button"
+                      onClick={() => setCollegeViewMode(mode.id)}
+                      className={`px-3.5 py-2 rounded-full text-xs font-semibold min-h-[38px] transition-colors ${
+                        collegeViewMode === mode.id
+                          ? 'bg-white text-white font-bold'
+                          : 'liquid-glass-pill text-[#cbd5e1] hover:text-white'
+                      }`}
+                    >
+                      {mode.label}
+                    </button>
+                  ))}
                 </div>
               </div>
-            </div>
 
-            <div className="flex gap-3 mt-2">
-              <button
-                onClick={() => setShowShareStoryModal(false)}
-                className="flex-1 font-dm text-[13px] py-2.5 rounded-[12px] border border-[rgba(255,255,255,0.1)] bg-transparent text-[rgba(240,242,255,0.5)] cursor-pointer hover:text-white"
-              >
-                Cancel
-              </button>
-              <button
-                onClick={exportCard}
-                className="flex-1 font-sora text-[13px] font-bold py-2.5 rounded-[12px] border-none bg-gradient-to-r from-blue to-purple text-white cursor-pointer hover:opacity-95 shadow-[0_4px_15px_rgba(108,99,255,0.25)]"
-              >
-                💾 Download PNG
-              </button>
+              {collegeViewMode === 'focus' && (
+                <SwipeExplorer
+                  colleges={filteredColleges}
+                  shortlist={shortlist}
+                  onToggleShortlist={handleToggleShortlist}
+                  onAskAI={sendChat}
+                />
+              )}
+
+              {collegeViewMode === 'table' && (
+                <div className="rounded-[24px] liquid-glass-card overflow-x-auto">
+                  <table className="w-full text-left border-collapse min-w-[780px]">
+                    <thead>
+                      <tr className="border-b border-white/15 text-xs font-mono uppercase text-[#60a5fa]">
+                        <th className="p-4">College</th>
+                        <th className="p-4">Type</th>
+                        <th className="p-4">Annual Fee</th>
+                        <th className="p-4">Quality</th>
+                        <th className="p-4">Personal Fit</th>
+                        <th className="p-4">Median CTC / Note</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-white/10 text-[14px] text-[#f1f5f9]">
+                      {filteredColleges.map((col, idx) => (
+                        <tr key={idx} className="hover:bg-white/[0.03]">
+                          <td className="p-4 font-semibold text-white">
+                            {col.name}
+                            <span className="block text-xs font-normal text-[#cbd5e1]">{col.location}</span>
+                          </td>
+                          <td className="p-4 text-[#cbd5e1]">{col.type || 'Institute'}</td>
+                          <td className="p-4 font-mono text-xs">{col.annual_fee}</td>
+                          <td className="p-4 font-mono text-xs">{col.college_quality_score ?? '—'}/100</td>
+                          <td className="p-4 font-mono text-xs font-bold text-[#60a5fa]">
+                            {col.student_compatibility_score ?? col.match_score ?? '—'}%
+                          </td>
+                          <td className="p-4 text-[13px] text-[#cbd5e1]">
+                            {col.placement_summary?.median_package || col.reddit_verdict || 'Verify disclosure'}
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              )}
+
+              {collegeViewMode === 'grid' && (
+                <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-5">
+                  {filteredColleges.map((college, idx) => (
+                    <CollegeCard
+                      key={`${college.name}-${idx}`}
+                      college={college}
+                      isShortlisted={shortlist.some((s) => s.name === college.name)}
+                      onToggleShortlist={handleToggleShortlist}
+                      onAskAI={sendChat}
+                    />
+                  ))}
+                </div>
+              )}
             </div>
-          </div>
+          )}
+
+          {/* TAB 4: COURSES */}
+          {activeTab === 'courses' && (
+            <div className="space-y-8">
+              <section className="space-y-4">
+                <h2 className="font-jakarta font-bold text-2xl sm:text-3xl text-white">
+                  Recommended Modern &amp; Core Degrees ({courses.length})
+                </h2>
+                <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-5">
+                  {courses.map((course, idx) => (
+                    <div key={idx} className="rounded-[24px] liquid-glass-card p-6 flex flex-col justify-between gap-4">
+                      <div className="space-y-2.5">
+                        <div className="flex flex-wrap items-center justify-between gap-2">
+                          <span className="font-mono text-xs px-3 py-1 rounded-lg bg-[#2563eb]/20 text-[#60a5fa] border border-[#2563eb]/35 font-semibold">
+                            {course.ai_relevance || 'Established'}
+                          </span>
+                          <span className="text-xs font-mono text-[#cbd5e1]">{course.duration}</span>
+                        </div>
+                        <h3 className="font-bold text-lg text-white leading-snug">{course.course_name}</h3>
+                        <p className="text-[13.5px] text-[#cbd5e1]">{course.offered_at}</p>
+                        {course.eligibility && (
+                          <p className="text-xs text-[#94a3b8]"><strong>Eligibility:</strong> {course.eligibility}</p>
+                        )}
+                        {course.syllabus_overview && (
+                          <p className="text-[13.5px] text-[#e2e8f0] leading-relaxed">{course.syllabus_overview}</p>
+                        )}
+                      </div>
+                      <div className="pt-3 border-t border-white/15 space-y-1.5">
+                        <p className="text-[14px] text-[#f1f5f9] leading-relaxed">{course.why_this_course}</p>
+                        {course.who_should_reconsider && (
+                          <p className="text-xs text-[#fdba74]"><strong>Reconsider if:</strong> {course.who_should_reconsider}</p>
+                        )}
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              </section>
+
+              {hiddenCourses.length > 0 && (
+                <section className="space-y-4">
+                  <h2 className="font-jakarta font-bold text-2xl sm:text-3xl text-white">
+                    Niche &amp; Modern Specializations ({hiddenCourses.length})
+                  </h2>
+                  <div className="grid grid-cols-1 md:grid-cols-2 gap-5">
+                    {hiddenCourses.map((item, idx) => (
+                      <div key={idx} className="rounded-[24px] liquid-glass-card p-6 space-y-3">
+                        <div className="flex flex-wrap items-center gap-2">
+                          <span className="font-mono text-xs px-3 py-1 rounded-lg bg-[#2563eb] text-white font-bold">
+                            {item.field}
+                          </span>
+                          {item.starting_salary && (
+                            <span className="font-mono text-xs px-3 py-1 rounded-lg bg-white/[0.08] border border-white/15 text-[#60a5fa] font-semibold">
+                              Start: {item.starting_salary}
+                            </span>
+                          )}
+                        </div>
+                        <h3 className="font-jakarta font-bold text-xl text-white leading-snug">{item.course_name}</h3>
+                        <p className="text-[13.5px] text-[#cbd5e1]">Offered at: {item.offered_at} · Entry: {item.how_to_enter}</p>
+                        <p className="text-[14.5px] text-[#f1f5f9] leading-relaxed">
+                          <strong className="text-white">Why overlooked:</strong> {item.why_nobody_knows}
+                        </p>
+                        <p className="text-[14.5px] text-[#f1f5f9] leading-relaxed">
+                          <strong className="text-white">Why you:</strong> {item.why_this_student}
+                        </p>
+                      </div>
+                    ))}
+                  </div>
+                </section>
+              )}
+            </div>
+          )}
+
+          {/* TAB 5: AI COUNSELLOR + METHODOLOGY */}
+          {activeTab === 'counsellor' && (
+            <div className="space-y-6">
+              <section className="rounded-[28px] liquid-glass-card p-5 sm:p-8 flex flex-col min-h-[580px] justify-between">
+                {chatMessages.length === 0 ? (
+                  <div className="flex-1 flex flex-col justify-between py-4">
+                    <div className="max-w-xl mx-auto text-center my-auto pb-8">
+                      <div className="w-12 h-12 rounded-2xl bg-[#0f2242] border border-[#2563eb]/45 text-[#60a5fa] flex items-center justify-center mx-auto mb-4 font-mono text-sm font-bold shadow-[0_0_20px_rgba(37, 99, 235,0.2)]">
+                        {userInitials}
+                      </div>
+                      <p className="text-sm text-[#cbd5e1] mb-1">Hi, {firstName}</p>
+                      <h2 className="font-jakarta font-bold text-3xl sm:text-4xl text-white mb-3 tracking-[-0.02em]">
+                        Ask anything about your report.
+                      </h2>
+                      <p className="text-sm sm:text-base text-[#cbd5e1] leading-relaxed">
+                        Every reply uses your PathReport, real fees, and verified college cutoffs.
+                      </p>
+                    </div>
+
+                    <div className="grid grid-cols-1 sm:grid-cols-3 gap-3.5 mb-6">
+                      {COUNSELLOR_STARTERS.map((card, i) => (
+                        <button
+                          key={card.id}
+                          type="button"
+                          disabled={chatLoading}
+                          onClick={() => sendChat(card.prompt)}
+                          className="text-left p-5 rounded-2xl bg-[#050b18]/80 border border-white/15 hover:border-[#60a5fa] transition-colors flex flex-col justify-between gap-3"
+                        >
+                          <div className="flex items-center justify-between w-full">
+                            <span className="font-mono text-xs font-bold text-[#60a5fa]">0{i + 1}</span>
+                            <span aria-hidden="true" className="text-xs text-[#cbd5e1]">↗</span>
+                          </div>
+                          <div>
+                            <p className="text-sm font-bold text-white mb-1">{card.title}</p>
+                            <p className="text-xs text-[#cbd5e1]">{card.subtitle}</p>
+                          </div>
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                ) : (
+                  <div className="flex-1 space-y-4 overflow-y-auto max-h-[440px] pr-1 mb-6">
+                    {chatMessages.map((msg, idx) => (
+                      <ChatMessage
+                        key={idx}
+                        message={msg}
+                        isLatest={idx === chatMessages.length - 1}
+                        onType={() => chatEndRef.current?.scrollIntoView({ behavior: 'smooth' })}
+                      />
+                    ))}
+                    {chatLoading && (
+                      <div className="flex items-center gap-2 text-xs text-[#cbd5e1] px-3 py-2">
+                        <span className="w-3.5 h-3.5 rounded-full border-2 border-[#60a5fa] border-t-transparent animate-spin" aria-hidden="true" />
+                        <span>Checking colleges and cutoffs...</span>
+                      </div>
+                    )}
+                    <div ref={chatEndRef} />
+                  </div>
+                )}
+
+                <div className="flex items-center gap-3 pt-2">
+                  <button
+                    type="button"
+                    onClick={() => setChatMessages([])}
+                    disabled={chatLoading || chatMessages.length === 0}
+                    aria-label="Clear chat"
+                    title="Clear chat"
+                    className="btn-nayo-icon w-12 h-12 shrink-0 liquid-glass-pill disabled:opacity-40"
+                  >
+                    <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                      <path d="M3 12a9 9 0 1 0 3-6.7L3 8" />
+                      <path d="M3 3v5h5" />
+                    </svg>
+                  </button>
+
+                  <div className="flex-1 flex items-center gap-2 rounded-full liquid-glass-pill focus-within:border-[#60a5fa] pl-5 pr-1.5 py-1.5 min-h-[54px]">
+                    <input
+                      type="text"
+                      value={chatInput}
+                      onChange={(e) => setChatInput(e.target.value)}
+                      onKeyDown={(e) => {
+                        if (e.key === 'Enter') {
+                          e.preventDefault()
+                          sendChat()
+                        }
+                      }}
+                      disabled={chatLoading}
+                      aria-label="Ask Skope AI Counsellor"
+                      placeholder="Ask about fees, cutoffs, or backup colleges..."
+                      className="flex-1 bg-transparent text-sm sm:text-base text-white placeholder-[#cbd5e1]/75 focus:outline-none py-2"
+                    />
+
+                    <button
+                      type="button"
+                      onClick={() => sendChat()}
+                      disabled={!chatInput.trim() || chatLoading}
+                      className="btn-nayo-emerald text-xs sm:text-sm min-h-[44px] disabled:opacity-45"
+                    >
+                      <span>Send</span>
+                      <span aria-hidden="true">↗</span>
+                    </button>
+                  </div>
+                </div>
+              </section>
+
+              {report.methodology_and_limitations && (
+                <aside className="rounded-[24px] liquid-glass-card p-6 text-[13.5px] text-[#cbd5e1] space-y-2 leading-relaxed">
+                  <p className="font-mono text-xs uppercase tracking-wider text-[#60a5fa] font-semibold">
+                    Scoring Methodology &amp; Data Limitations
+                  </p>
+                  <p>{report.methodology_and_limitations.scoring_note}</p>
+                  <p className="text-[#94a3b8]">{report.methodology_and_limitations.data_limits}</p>
+                </aside>
+              )}
+            </div>
+          )}
         </div>
-      )}
 
-      {/* Re-running loader overlay */}
-      {isSimulating && (
-        <div className="fixed inset-0 z-50 bg-[#0A0A0F]/90 backdrop-blur-[16px] flex items-center justify-center p-6 animate-fadeIn">
-          <div className="max-w-[360px] w-full glass-card p-6 rounded-[24px] border border-[rgba(108,99,255,0.15)] text-center flex flex-col items-center justify-center gap-4">
-            <div className="relative w-12 h-12">
-              <div className="absolute inset-0 border-4 border-purple/20 rounded-full" />
-              <div className="absolute inset-0 border-4 border-t-purple rounded-full animate-spin" />
-            </div>
+        {/* EXECUTIVE PRINT / PDF DOSSIER (Rendered cleanly during window.print()) */}
+        <section className="hidden print:block font-jakarta text-[#09090b] space-y-6">
+          <div className="rounded-2xl bg-[#050b18] text-white p-6 flex items-center justify-between gap-6 print-break-avoid">
             <div>
-              <h3 className="font-sora text-[17px] font-bold text-white mb-1">Recalculating PathReport</h3>
-              <p className="font-dm text-[12.5px] text-[rgba(240,242,255,0.45)]">AI modeling is running simulation metrics...</p>
+              <p className="font-mono text-[10px] uppercase tracking-widest text-[#60a5fa] font-bold mb-1">
+                SKOPE PATHREPORT · PERSONALISED EDUCATION &amp; CAREER DOSSIER
+              </p>
+              <h1 className="font-bold text-2xl text-white leading-tight">
+                {firstName} · {report.archetype?.name || 'Custom Blueprint'}
+              </h1>
+              <p className="text-xs text-[#cbd5e1] mt-1">
+                {activeScenario ? `Scenario Simulation: ${activeScenario}` : 'Evidence-Grounded · Dual Quality & Fit Scored · Zero Sponsored Ads'}
+              </p>
+            </div>
+            <div className="text-right shrink-0">
+              <div className="text-3xl font-bold text-[#60a5fa]">{headlineScore}%</div>
+              <div className="font-mono text-[10px] uppercase text-[#94a3b8]">Direction Confidence</div>
             </div>
           </div>
+
+          <div className="grid grid-cols-12 gap-4 print-break-avoid">
+            <div className="col-span-8 rounded-2xl border border-[#cbd5e1] bg-[#f8fafc] p-5 space-y-3">
+              <span className="inline-block px-2.5 py-0.5 rounded-full bg-[#2563eb] text-white font-mono text-[10px] font-bold uppercase">
+                Student Profile &amp; Family Summary
+              </span>
+              <h2 className="text-lg font-bold text-[#09090b] leading-snug">{report.key_insight}</h2>
+              <div className="text-xs text-[#334155] leading-relaxed">{renderFormattedText(report.key_perspective, { light: true })}</div>
+              <p className="text-xs text-[#09090b] leading-relaxed pt-2 border-t border-[#e2e8f0]">{report.profile_summary}</p>
+            </div>
+
+            <div className="col-span-4 rounded-2xl border border-[#cbd5e1] p-4 space-y-3">
+              <div>
+                <h3 className="font-mono text-[10px] uppercase text-[#065f46] font-bold mb-1">Signals Working</h3>
+                <ul className="space-y-1 text-[11px] text-[#334155]">
+                  {(report.strengths || []).slice(0, 4).map((s, idx) => <li key={idx}>• {s}</li>)}
+                </ul>
+              </div>
+              <div className="pt-2 border-t border-[#e2e8f0]">
+                <h3 className="font-mono text-[10px] uppercase text-[#991b1b] font-bold mb-1">Gaps To Close</h3>
+                <ul className="space-y-1 text-[11px] text-[#334155]">
+                  {(report.gaps || []).slice(0, 4).map((g, idx) => <li key={idx}>• {g}</li>)}
+                </ul>
+              </div>
+            </div>
+          </div>
+
+          {/* 3 Career Directions */}
+          <div className="space-y-3">
+            <h2 className="font-mono text-xs uppercase tracking-wider font-bold text-white border-b border-[#cbd5e1] pb-1">
+              Career Compatibility Analysis ({careers.length})
+            </h2>
+            <div className="grid grid-cols-3 gap-3">
+              {careers.map((c, idx) => (
+                <div key={idx} className="rounded-xl border border-[#cbd5e1] p-3.5 space-y-2 print-break-avoid">
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    <span className="font-mono text-[10px] font-bold text-[#065f46]">0{idx + 1}</span>
+                    {c.earning_range && (
+                      <span className="font-mono text-[10px] font-bold bg-[#d1fae5] text-[#065f46] px-2 py-0.5 rounded-md">
+                        {c.earning_range}
+                      </span>
+                    )}
+                  </div>
+                  <h3 className="font-bold text-sm text-[#09090b]">{c.title}</h3>
+                  <p className="text-[11px] text-[#334155] leading-snug">{c.why_it_fits}</p>
+                  {c.reality_check && (
+                    <p className="text-[10.5px] text-[#92400e] bg-[#fef3c7] rounded-lg p-2">
+                      <strong>Reality:</strong> {c.reality_check}
+                    </p>
+                  )}
+                </div>
+              ))}
+            </div>
+          </div>
+
+          {/* 15 Colleges Matrix */}
+          <div className="space-y-3">
+            <h2 className="font-mono text-xs uppercase tracking-wider font-bold text-white border-b border-[#cbd5e1] pb-1">
+              Curated 15-College Portfolio ({colleges.length})
+            </h2>
+            <div className="grid grid-cols-2 gap-3">
+              {colleges.map((col, idx) => (
+                <div key={idx} className="rounded-xl border border-[#cbd5e1] p-3.5 space-y-1.5 print-break-avoid">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <span className="font-bold text-xs text-[#09090b]">{col.name}</span>
+                    <span className="font-mono text-[10px] font-semibold px-2 py-0.5 rounded-md bg-[#f1f5f9] text-[#09090b]">
+                      {col.is_hidden_gem ? 'Hidden Gem' : (col.college_tier || col.classification || 'Match')}
+                    </span>
+                  </div>
+                  <p className="text-[10.5px] text-[#475569]">
+                    {col.location}{col.annual_fee ? ` · ${col.annual_fee}` : ''}
+                    {typeof col.student_compatibility_score === 'number'
+                      ? ` · Fit ${col.student_compatibility_score}% / Quality ${col.college_quality_score ?? '—'}`
+                      : ''}
+                  </p>
+                  <p className="text-[11px] text-[#09090b] leading-snug">{col.why_fits}</p>
+                  {col.caution && (
+                    <p className="text-[10px] text-[#991b1b]"><strong>Watch out:</strong> {col.caution}</p>
+                  )}
+                </div>
+              ))}
+            </div>
+          </div>
+
+          {/* Roadmap & Final Recommendation */}
+          {report.final_recommendations?.core_answer_for_family && (
+            <div className="rounded-2xl border border-[#cbd5e1] bg-[#f8fafc] p-4 space-y-2 print-break-avoid">
+              <h2 className="font-mono text-[11px] uppercase tracking-wider font-bold text-[#065f46]">
+                Final Family Recommendation &amp; Methodology
+              </h2>
+              <p className="text-xs text-[#09090b] leading-relaxed">{report.final_recommendations.core_answer_for_family}</p>
+              {report.methodology_and_limitations?.data_limits && (
+                <p className="text-[10.5px] text-[#475569]">{report.methodology_and_limitations.data_limits}</p>
+              )}
+            </div>
+          )}
+        </section>
+      </div>
+
+      {/* Export Share Card Target */}
+      <div
+        ref={exportRef}
+        aria-hidden="true"
+        className="fixed -left-[9999px] top-0 w-[640px] bg-[#050b18] text-white p-8 rounded-3xl"
+      >
+        <p className="font-mono text-xs uppercase tracking-wider text-[#60a5fa] font-semibold mb-2">
+          Skope PathReport · {firstName}
+        </p>
+        <h2 className="font-jakarta font-bold text-3xl text-white mb-3">
+          {report.archetype?.name || 'Custom Career Blueprint'}
+        </h2>
+        <p className="text-sm text-[#cbd5e1] leading-relaxed mb-6">{report.key_insight}</p>
+        <div className="grid grid-cols-3 gap-3 text-center">
+          <div className="rounded-2xl bg-[#0a162c] p-4 border border-white/15">
+            <p className="text-2xl font-bold text-[#60a5fa]">{colleges.length}</p>
+            <p className="text-xs text-[#cbd5e1]">Colleges</p>
+          </div>
+          <div className="rounded-2xl bg-[#2563eb] p-4 text-white">
+            <p className="text-2xl font-bold">{hiddenGemsCount}</p>
+            <p className="text-xs font-semibold">Hidden Gems</p>
+          </div>
+          <div className="rounded-2xl bg-[#0a162c] p-4 border border-white/15">
+            <p className="text-2xl font-bold text-[#60a5fa]">{headlineScore}%</p>
+            <p className="text-xs text-[#cbd5e1]">Confidence</p>
+          </div>
         </div>
-      )}
-    </>
+      </div>
+    </div>
   )
 }

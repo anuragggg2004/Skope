@@ -10,10 +10,14 @@ export function useAuth() {
 
 // ─── Helpers ────────────────────────────────────────────────
 
-const TOKEN_KEY = 'skope_auth_token'
-const USER_KEY  = 'skope_auth_user'
+const TOKEN_KEY       = 'skope_auth_token'
+const USER_KEY        = 'skope_auth_user'
+const GUEST_TOKEN_KEY = 'skope_guest_token'
 
 function saveSession(token, user) {
+  sessionStorage.removeItem('skope_guest_mode')
+  sessionStorage.removeItem('skope_guest_user')
+  sessionStorage.removeItem(GUEST_TOKEN_KEY)
   localStorage.setItem(TOKEN_KEY, token)
   localStorage.setItem(USER_KEY, JSON.stringify(user))
 }
@@ -23,10 +27,20 @@ function clearSession() {
   localStorage.removeItem(USER_KEY)
   sessionStorage.removeItem('skope_guest_mode')
   sessionStorage.removeItem('skope_guest_user')
+  sessionStorage.removeItem(GUEST_TOKEN_KEY)
 }
 
 export function getStoredToken() {
-  return localStorage.getItem(TOKEN_KEY)
+  return localStorage.getItem(TOKEN_KEY) || sessionStorage.getItem(GUEST_TOKEN_KEY)
+}
+
+export function getAuthHeaders(extra = {}) {
+  const token = getStoredToken()
+  return {
+    'Content-Type': 'application/json',
+    ...(token ? { Authorization: `Bearer ${token}` } : {}),
+    ...extra
+  }
 }
 
 // Fetch the user's saved PathReport from backend
@@ -58,6 +72,18 @@ export function AuthProvider({ children }) {
         try {
           const guest = JSON.parse(sessionStorage.getItem('skope_guest_user'))
           if (guest) {
+            // Ensure guest session has a valid server-signed guest JWT
+            if (!sessionStorage.getItem(GUEST_TOKEN_KEY)) {
+              const res = await fetch('/api/auth/guest', { method: 'POST' })
+              if (res.ok) {
+                const data = await res.json()
+                sessionStorage.setItem(GUEST_TOKEN_KEY, data.token)
+                sessionStorage.setItem('skope_guest_user', JSON.stringify(data.user))
+                setUser(data.user)
+                setLoading(false)
+                return
+              }
+            }
             setUser(guest)
             setLoading(false)
             return
@@ -140,16 +166,16 @@ export function AuthProvider({ children }) {
   }
 
   const loginAsGuest = async () => {
-    const mockUser = {
-      uid: 'guest_' + Math.random().toString(36).substr(2, 9),
-      email: 'guest@skope.ai',
-      displayName: 'Guest Student',
-      isAnonymous: true
+    const res = await fetch('/api/auth/guest', { method: 'POST' })
+    const data = await res.json().catch(() => ({}))
+    if (!res.ok || !data.token) {
+      throw new Error(data.error || 'Could not start guest session.')
     }
     sessionStorage.setItem('skope_guest_mode', 'true')
-    sessionStorage.setItem('skope_guest_user', JSON.stringify(mockUser))
-    setUser(mockUser)
-    return mockUser
+    sessionStorage.setItem('skope_guest_user', JSON.stringify(data.user))
+    sessionStorage.setItem(GUEST_TOKEN_KEY, data.token)
+    setUser(data.user)
+    return data.user
   }
 
   const logout = () => {

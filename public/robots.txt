@@ -1,4 +1,4 @@
 User-agent: *
 Allow: /
 
-Sitemap: https://skope.in/sitemap.xml
+Sitemap: https://anuraggg.tech/sitemap.xml

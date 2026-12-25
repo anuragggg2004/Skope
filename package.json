@@ -12,6 +12,7 @@
     "test": "vitest run"
   },
   "dependencies": {
+    "aishe-institutions-list": "^1.0.7",
     "bcryptjs": "^3.0.3",
     "compression": "^1.8.1",
     "cors": "^2.8.5",

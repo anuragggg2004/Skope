@@ -1,728 +1,622 @@
-import { useState, useEffect, useRef } from 'react'
+import { useState } from 'react'
 import { useNavigate } from 'react-router-dom'
-import { motion, useInView, AnimatePresence } from 'framer-motion'
+import { motion, AnimatePresence, MotionConfig } from 'framer-motion'
 import { useAuth } from '../contexts/AuthContext'
 import Navbar from '../components/Navbar'
-import AuroraBackground from '../components/AuroraBackground'
 
-// ─── Word-by-Word Text Reveal ──────────────────────────
-function RevealText({ text, className, delay = 0 }) {
-  const words = text.split(' ')
-  const ref = useRef(null)
-  const inView = useInView(ref, { once: true, margin: '-50px' })
-
-  return (
-    <span ref={ref} className={className} style={{ display: 'inline' }}>
-      {words.map((word, i) => (
-        <motion.span
-          key={i}
-          initial={{ opacity: 0, y: 35, rotate: 2 }}
-          animate={inView ? { opacity: 1, y: 0, rotate: 0 } : {}}
-          transition={{ duration: 0.6, delay: delay + i * 0.08, ease: [0.16, 1, 0.3, 1] }}
-          style={{ display: 'inline-block', marginRight: '0.25em' }}
-        >
-          {word}
-        </motion.span>
-      ))}
-    </span>
-  )
-}
-
-// ─── Animated Monospace Counter ───────────────────────
-function Counter({ to, suffix = '', prefix = '' }) {
-  const ref = useRef(null)
-  const inView = useInView(ref, { once: true, margin: '-50px' })
-  const [val, setVal] = useState(0)
-
-  useEffect(() => {
-    if (!inView) return
-    let start = null
-    const duration = 1800
-    const step = (ts) => {
-      if (!start) start = ts
-      const progress = Math.min((ts - start) / duration, 1)
-      const ease = 1 - Math.pow(1 - progress, 3)
-      setVal(Math.round(ease * to))
-      if (progress < 1) requestAnimationFrame(step)
-    }
-    requestAnimationFrame(step)
-  }, [inView, to])
-
-  return (
-    <span ref={ref} className="font-mono">
-      {prefix}
-      {val.toLocaleString()}
-      {suffix}
-    </span>
-  )
-}
-
-// ─── Spotlight Mouse Tracking Card ────────────────────
-function SpotlightBentoCard({ icon, title, desc, tag, accent, className = '', children, delay = 0 }) {
-  const cardRef = useRef(null)
-  const ref = useRef(null)
-  const inView = useInView(ref, { once: true, margin: '-50px' })
-
-  const handleMouseMove = (e) => {
-    if (!cardRef.current) return
-    const rect = cardRef.current.getBoundingClientRect()
-    const x = e.clientX - rect.left
-    const y = e.clientY - rect.top
-    cardRef.current.style.setProperty('--mouse-x', `${x}px`)
-    cardRef.current.style.setProperty('--mouse-y', `${y}px`)
+const STREAM_PREVIEWS = {
+  'Maths & Computing': {
+    archetype: 'The Analyst',
+    exams: ['JEE Main', 'BITSAT', 'CUET', 'IPMAT'],
+    careers: ['Data Scientist', 'Quantitative Analyst', 'Product Systems Engineer'],
+    note: 'If your mock percentile sits under 90, Skope redirects you away from unrealistic IIT expectations toward high-placement options like DAIICT, Thapar, or Actuarial Science.'
+  },
+  'Biology & Biotech': {
+    archetype: 'The Builder',
+    exams: ['NEET', 'IISER IAT', 'NEST', 'CUET'],
+    careers: ['Biomedical Engineer', 'Clinical Data Manager', 'Genomics Researcher'],
+    note: 'Beyond MBBS, Skope maps real research and clinical data careers at IISERs, NISER, and life-science institutes that match your budget.'
+  },
+  'Art & Design': {
+    archetype: 'The Creator',
+    exams: ['UCEED', 'NID DAT', 'SEED', 'NIFT'],
+    careers: ['Product Designer (UX)', 'Interaction Technologist', 'Industrial Designer'],
+    note: 'Most PCM and Humanities students never hear about IIT Bombay B.Des via UCEED. Skope surfaces design schools alongside portfolio trade-offs.'
+  },
+  'Commerce & Strategy': {
+    archetype: 'The Strategist',
+    exams: ['CUET', 'IPMAT', 'NPAT', 'SET'],
+    careers: ['Product Manager', 'Actuarial Analyst', 'Corporate Finance Associate'],
+    note: 'Evaluates whether an integrated MBA, DU honours degree, or specialist finance credential fits your risk tolerance and family budget.'
+  },
+  'Physics & Research': {
+    archetype: 'The Explorer',
+    exams: ['IISER IAT', 'NEST', 'JEE Main', 'JGEEBILS'],
+    careers: ['Aerospace Systems Engineer', 'Geoinformatics Specialist', 'Applied Physicist'],
+    note: 'Separates students who genuinely enjoy theoretical science from those chasing engineering salaries.'
   }
-
-  return (
-    <motion.div
-      ref={cardRef}
-      initial={{ opacity: 0, y: 30 }}
-      animate={inView ? { opacity: 1, y: 0 } : {}}
-      transition={{ duration: 0.6, delay, ease: [0.16, 1, 0.3, 1] }}
-      className={`spotlight-card p-7 flex flex-col justify-between ${className}`}
-      onMouseMove={handleMouseMove}
-    >
-      <div>
-        <div className="flex items-center justify-between mb-6">
-          <div
-            className="w-12 h-12 rounded-2xl flex items-center justify-center text-2xl shadow-lg"
-            style={{ background: `${accent}15`, border: `1px solid ${accent}30` }}
-          >
-            {icon}
-          </div>
-          {tag && <span className="badge text-[10px]">{tag}</span>}
-        </div>
-
-        <h3 className="font-clash text-[22px] font-bold text-white mb-3 leading-tight">{title}</h3>
-        <p className="font-jakarta text-[14px] text-white/60 leading-relaxed">{desc}</p>
-      </div>
-
-      {children && <div className="mt-6">{children}</div>}
-    </motion.div>
-  )
 }
 
-// ─── Marquee Ticker ───────────────────────────────────
-function MarqueeTicker() {
-  const items = [
-    '🇮🇳 Class 12 Career Intelligence',
-    '•',
-    'PCM & Engineering',
-    '•',
-    'PCB & Medical Sciences',
-    '•',
-    'Commerce & Finance',
-    '•',
-    'Arts & Design',
-    '•',
-    'Law & Public Policy',
-    '•',
-    'Brutally Honest AI',
-    '•',
-    'No Sponsored Colleges',
-    '•',
-  ]
-
-  return (
-    <div className="w-full py-6 border-y border-white/5 bg-[#080616]/60 backdrop-blur-md overflow-hidden my-16">
-      <div className="marquee-wrapper">
-        <div className="marquee-content">
-          {items.concat(items).map((item, idx) => (
-            <span
-              key={idx}
-              className={`font-mono text-[13px] tracking-wider uppercase ${
-                item === '•' ? 'text-indigo-500' : 'text-white/40'
-              }`}
-            >
-              {item}
-            </span>
-          ))}
-        </div>
-      </div>
-    </div>
-  )
-}
-
-// ─── Floating Archetype Chips for Hero ────────────────
-function FloatingArchetypes() {
-  const archetypes = [
-    { title: 'The Analyst 📊', pos: 'top-[18%] left-[5%] md:left-[8%]', anim: 'animate-floatSlow' },
-    { title: 'The Creator 🎨', pos: 'top-[22%] right-[5%] md:right-[8%]', anim: 'animate-floatReverse' },
-    { title: 'The Builder 🔬', pos: 'bottom-[25%] left-[4%] md:left-[10%]', anim: 'animate-floatReverse' },
-    { title: 'The Strategist 📈', pos: 'bottom-[20%] right-[4%] md:right-[10%]', anim: 'animate-floatSlow' },
-  ]
-
-  return (
-    <div className="absolute inset-0 pointer-events-none overflow-hidden hidden sm:block">
-      {archetypes.map((a, i) => (
-        <motion.div
-          key={i}
-          initial={{ opacity: 0, scale: 0.8 }}
-          animate={{ opacity: 1, scale: 1 }}
-          transition={{ delay: 0.6 + i * 0.15, duration: 0.6 }}
-          className={`absolute ${a.pos} ${a.anim}`}
-        >
-          <div className="glass-pill px-4 py-2 rounded-full border border-white/10 text-white/80 font-mono text-[12px] font-semibold shadow-[0_8px_32px_rgba(0,0,0,0.5)] flex items-center gap-2 backdrop-blur-xl">
-            <span className="w-2 h-2 rounded-full bg-indigo-400 animate-ping" />
-            {a.title}
-          </div>
-        </motion.div>
-      ))}
-    </div>
-  )
-}
-
-// ─── Interactive Demo Component ───────────────────────
-const DEMO_SUBJECTS = ['Maths & Coding', 'Biology & Bio-tech', 'Art & Design', 'Business & Economics', 'Physics & Space']
-const DEMO_ARCHETYPES = {
-  'Maths & Coding': { vibe: 'The Analyst 📊', careers: ['Data Scientist', 'Quant Analyst', 'Robotics Systems Engineer'] },
-  'Biology & Bio-tech': { vibe: 'The Builder 🔬', careers: ['Biomedical Engineer', 'Clinical Data Scientist', 'Genetic Counsellor'] },
-  'Art & Design': { vibe: 'The Creator 🎨', careers: ['Product Designer (UX/UI)', 'Creative Technologist', '3D Interactive Artist'] },
-  'Business & Economics': { vibe: 'The Strategist 📈', careers: ['Startup Product Manager', 'Venture Capital Analyst', 'Growth Architect'] },
-  'Physics & Space': { vibe: 'The Explorer 🔭', careers: ['Aerospace Systems Engineer', 'Quantum Computing Researcher', 'Astrophysicist'] },
-}
-
-function InteractiveDemo() {
-  const navigate = useNavigate()
-  const { user } = useAuth()
-  const [selected, setSelected] = useState(null)
-  const [step, setStep] = useState(0) // 0 = pick, 1 = loading, 2 = result
-
-  const pick = (subj) => {
-    setSelected(subj)
-    setStep(1)
-    setTimeout(() => setStep(2), 1400)
-  }
-  const reset = () => {
-    setSelected(null)
-    setStep(0)
-  }
-
-  return (
-    <motion.div
-      initial={{ opacity: 0, y: 30 }}
-      whileInView={{ opacity: 1, y: 0 }}
-      viewport={{ once: true }}
-      transition={{ duration: 0.7, ease: [0.16, 1, 0.3, 1] }}
-      className="max-w-[760px] mx-auto rounded-[28px] overflow-hidden glass-card border border-indigo-500/20 shadow-[0_0_80px_rgba(79,142,247,0.1)]"
-    >
-      {/* Terminal window header */}
-      <div className="flex items-center justify-between px-6 py-4 border-b border-white/10 bg-black/40">
-        <div className="flex items-center gap-2">
-          <button
-            onClick={reset}
-            className="w-3 h-3 rounded-full bg-red-500/80 hover:bg-red-500 transition-colors border-none cursor-pointer"
-            title="Reset"
-          />
-          <div className="w-3 h-3 rounded-full bg-yellow-500/80 border-none" />
-          <div className="w-3 h-3 rounded-full bg-green-500/80 border-none" />
-        </div>
-        <span className="font-mono text-[11px] text-white/40 tracking-wider">
-          skope-live-demo.exe
-        </span>
-        <span className="badge text-[9px] py-0.5 px-2">Interactive</span>
-      </div>
-
-      <div className="p-8">
-        <AnimatePresence mode="wait">
-          {step === 0 && (
-            <motion.div
-              key="pick"
-              initial={{ opacity: 0 }}
-              animate={{ opacity: 1 }}
-              exit={{ opacity: 0 }}
-            >
-              <div className="flex items-center gap-2 mb-2 font-mono text-[13px] text-indigo-400">
-                <span>→</span>
-                <span>STEP 01/08</span>
-              </div>
-              <h4 className="font-clash text-[22px] font-bold text-white mb-2">
-                What subject do you actually enjoy studying?
-              </h4>
-              <p className="font-jakarta text-[14px] text-white/50 mb-6">
-                Be honest. Not what your parents or teachers want you to choose.
-              </p>
-
-              <div className="flex flex-wrap gap-2.5">
-                {DEMO_SUBJECTS.map((s) => (
-                  <button
-                    key={s}
-                    onClick={() => pick(s)}
-                    className="font-jakarta text-[13px] font-semibold px-5 py-3 rounded-2xl border border-white/10 bg-white/[0.03] hover:bg-indigo-500/15 hover:border-indigo-500/40 text-white/80 hover:text-white transition-all duration-200 cursor-pointer transform hover:scale-[1.02]"
-                  >
-                    {s}
-                  </button>
-                ))}
-              </div>
-            </motion.div>
-          )}
-
-          {step === 1 && (
-            <motion.div
-              key="loading"
-              initial={{ opacity: 0 }}
-              animate={{ opacity: 1 }}
-              exit={{ opacity: 0 }}
-              className="py-6 flex flex-col gap-4"
-            >
-              {[
-                'Analyzing cognitive preferences...',
-                'Cross-referencing 2,400 Indian career paths...',
-                'Matching real college placement data...',
-              ].map((t, i) => (
-                <motion.div
-                  key={t}
-                  initial={{ opacity: 0, x: -15 }}
-                  animate={{ opacity: 1, x: 0 }}
-                  transition={{ delay: i * 0.35 }}
-                  className="flex items-center gap-3 font-mono text-[13px] text-white/60"
-                >
-                  <div className="w-4 h-4 rounded-full border-2 border-indigo-500 border-t-transparent animate-spin" />
-                  <span>{t}</span>
-                </motion.div>
-              ))}
-            </motion.div>
-          )}
-
-          {step === 2 && selected && (
-            <motion.div
-              key="result"
-              initial={{ opacity: 0, y: 15 }}
-              animate={{ opacity: 1, y: 0 }}
-              transition={{ duration: 0.5 }}
-            >
-              <div className="flex items-center gap-2 mb-4">
-                <span className="w-2.5 h-2.5 rounded-full bg-emerald-400 animate-pulse" />
-                <span className="font-mono text-[11px] text-emerald-400 font-semibold uppercase tracking-wider">
-                  Archetype Identified
-                </span>
-              </div>
-
-              <div className="rounded-2xl p-6 mb-6 bg-gradient-to-r from-indigo-500/15 via-purple-500/15 to-pink-500/10 border border-indigo-500/30">
-                <p className="font-mono text-[11px] text-white/40 uppercase tracking-widest mb-1">
-                  Your Primary Vibe
-                </p>
-                <h3 className="font-clash text-[28px] font-bold text-white">
-                  {DEMO_ARCHETYPES[selected].vibe}
-                </h3>
-              </div>
-
-              <p className="font-mono text-[11px] text-white/40 uppercase tracking-widest mb-3">
-                Top Matching Career Paths
-              </p>
-              <div className="flex flex-wrap gap-2 mb-6">
-                {DEMO_ARCHETYPES[selected].careers.map((c) => (
-                  <span
-                    key={c}
-                    className="font-jakarta text-[13px] font-medium px-4 py-2 rounded-xl bg-white/5 border border-white/10 text-white/90"
-                  >
-                    {c}
-                  </span>
-                ))}
-              </div>
-
-              <p className="font-jakarta text-[13px] text-white/50 italic mb-6">
-                This is only 5% of what Skope does. The complete PathReport provides 15 personalized careers, 15 target colleges within your family budget, and a 30-day execution plan.
-              </p>
-
-              <div className="flex flex-wrap gap-3">
-                <button
-                  onClick={() => {
-                    sessionStorage.setItem('skope_assessment_started', 'true')
-                    navigate(user ? '/form' : '/login')
-                  }}
-                  className="btn-primary text-[14px] px-6 py-3 font-sora"
-                >
-                  Get Full PathReport →
-                </button>
-                <button onClick={reset} className="btn-ghost text-[13px] px-5 py-3">
-                  Try another option
-                </button>
-              </div>
-            </motion.div>
-          )}
-        </AnimatePresence>
-      </div>
-    </motion.div>
-  )
-}
-
-// ─── FAQ Component ─────────────────────────────────────
 const FAQ_LIST = [
-  { q: "Is this real AI or a pre-written form?", a: "Real AI powered by Gemini. It conducts a live interactive interview that adapts follow-up questions based on your specific responses." },
-  { q: "Will it suggest colleges I can't afford?", a: "Never. You specify your family budget upfront, and every college recommendation strictly respects that boundary." },
-  { q: "What if I don't have my Class 12 final marks yet?", a: "Enter your estimated marks. You can retake the assessment anytime after results to generate an updated PathReport." },
-  { q: "Does Skope only cover engineering?", a: "No. Skope supports PCM, PCB, Commerce, Arts, Design, Law, Management, Media, Hotel Management, and multidisciplinary programs." },
-  { q: "Does Skope accept college commissions?", a: "100% independent. We reject all sponsored placements and university advertising to ensure completely unbiased advice." },
-  { q: "Can I share the report with my parents?", a: "Yes! Every PathReport includes a dedicated 'Parent Alignment Vibe Check' section designed to translate your career aspirations into parameters parents care about—like stability, growth, and ROI." },
-  { q: "Can I download my roadmap as a PDF?", a: "Yes, you can export your complete PathReport as a high-quality PDF to save or share." }
+  {
+    q: 'Am I cooked if my mock percentile sits below 85%?',
+    a: 'Not even close. Skope shows where 75% board cutoffs actually unlock strong hidden-gem tech, design, economics, and science colleges instead of doomscrolling drop-year posts at 2 AM.'
+  },
+  {
+    q: 'Should I take a drop year or is it just copium?',
+    a: 'Take a drop only if you know the exact gap and enjoy studying the subjects daily. Otherwise, joining an underrated degree + building projects beats isolating yourself for another year of FOMO.'
+  },
+  {
+    q: 'I took PCM/PCB, but I lowkey hate coaching Physics. Any real exits?',
+    a: 'Loads. From UCEED/NID Design and Computational Biology to Actuarial Analytics, Quantitative Economics, and Data + Design degrees, Skope recommends modern 2026 programs outside the textbook rat race.'
+  },
+  {
+    q: 'Will Skope recommend colleges outside my family budget?',
+    a: 'Zero chance. You lock your annual budget ceiling (tuition plus hostel) first, and PathReports filter out expensive Tier-3 traps automatically.'
+  },
+  {
+    q: 'Do colleges pay to rank higher inside PathReports?',
+    a: 'No cap: zero ad-funded university deals. Every college gets separated Institutional Quality vs Personal Compatibility scores plus candid student Reddit verdicts.'
+  },
+  {
+    q: 'Can I download and hand this to my parents?',
+    a: 'Yes. Print Report exports a parent-friendly executive PDF explaining degree jargon, total 4-year fees, placement reality, and backup plans.'
+  }
 ]
 
-function FAQItem({ q, a, index }) {
-  const [open, setOpen] = useState(false)
-  return (
-    <div className="border-b border-white/10">
-      <button
-        onClick={() => setOpen((v) => !v)}
-        className="w-full flex items-center justify-between py-6 text-left cursor-pointer bg-transparent border-none"
-      >
-        <span className="font-jakarta text-[17px] font-semibold text-white/90 pr-6">{q}</span>
-        <span className={`w-8 h-8 rounded-full border border-white/15 flex items-center justify-center text-indigo-400 font-bold transition-transform duration-300 ${open ? 'rotate-45 bg-indigo-500/20' : ''}`}>
-          +
-        </span>
-      </button>
+const EASE_EXPO = [0.16, 1, 0.3, 1]
 
-      <AnimatePresence>
-        {open && (
-          <motion.div
-            initial={{ height: 0, opacity: 0 }}
-            animate={{ height: 'auto', opacity: 1 }}
-            exit={{ height: 0, opacity: 0 }}
-            transition={{ duration: 0.3, ease: [0.16, 1, 0.3, 1] }}
-            className="overflow-hidden"
-          >
-            <p className="font-jakarta text-[14px] text-white/60 leading-relaxed pb-6 pr-6">
-              {a}
-            </p>
-          </motion.div>
-        )}
-      </AnimatePresence>
-    </div>
-  )
-}
-
-// ─── Main Landing Page ─────────────────────────────────
 export default function LandingPage() {
   const navigate = useNavigate()
   const { user, pathReport } = useAuth()
+  const [selectedStream, setSelectedStream] = useState('Maths & Computing')
+  const [openFaq, setOpenFaq] = useState(0)
+  const [heroLoaded, setHeroLoaded] = useState(false)
 
   const handleStart = () => {
     sessionStorage.setItem('skope_assessment_started', 'true')
     if (user) {
-      if (pathReport) {
-        navigate('/result')
-      } else {
-        navigate('/form')
-      }
+      navigate(pathReport ? '/result' : '/form')
     } else {
       sessionStorage.setItem('initial_diagnostic_message', "Let's build your PathReport.")
       navigate('/login')
     }
   }
 
+  const activePreview = STREAM_PREVIEWS[selectedStream]
+
   return (
-    <div className="bg-[#04030a] text-white min-h-screen relative overflow-hidden font-jakarta">
-      {/* Background Particle Mesh Canvas */}
-      <AuroraBackground />
+    <MotionConfig reducedMotion="user">
+      <div className="min-h-screen bg-[#050b18] text-[#f8fafc] font-jakarta">
+        <Navbar />
 
-      {/* Navigation */}
-      <Navbar />
+        <main id="main-content">
+          {/* ══ 1. FULL-BLEED CINEMATIC HERO (Left-side centered framing) ════════ */}
+          <section className="relative min-h-[96vh] w-full flex items-center overflow-hidden bg-[#050b18]">
+            <img
+              src="/hero-skope.jpg"
+              width={1920}
+              height={1080}
+              onLoad={() => setHeroLoaded(true)}
+              alt="Indian Class 12 student standing still amid a fast-moving coaching courtyard crowd at dusk"
+              className={`absolute inset-0 w-full h-full object-cover object-[60%_45%] transition-opacity duration-700 ${
+                heroLoaded ? 'opacity-100' : 'opacity-0'
+              }`}
+            />
 
-      {/* ══ HERO SECTION ════════════════════════════════════ */}
-      <section className="relative z-10 min-h-screen flex flex-col items-center justify-center text-center px-5 pt-32 pb-20">
-        <FloatingArchetypes />
+            <div
+              aria-hidden="true"
+              className="absolute inset-0"
+              style={{
+                background:
+                  'linear-gradient(90deg, rgba(5, 11, 24,0.90) 0%, rgba(5, 11, 24,0.68) 46%, rgba(5, 11, 24,0.22) 100%)'
+              }}
+            />
 
-        {/* Live Badge */}
-        <motion.div
-          initial={{ opacity: 0, y: 20 }}
-          animate={{ opacity: 1, y: 0 }}
-          transition={{ duration: 0.6, delay: 0.2 }}
-          className="badge mb-8"
-        >
-          <span className="w-2 h-2 rounded-full bg-emerald-400 animate-pulse" />
-          Built for Indian Class 12 Students · 100% Free
-        </motion.div>
+            <div
+              aria-hidden="true"
+              className="absolute inset-0"
+              style={{
+                background:
+                  'linear-gradient(to bottom, rgba(5, 11, 24,0.52) 0%, rgba(5, 11, 24,0.08) 45%, rgba(5, 11, 24,0.94) 100%)'
+              }}
+            />
 
-        {/* Headline */}
-        <div className="max-w-[900px] mx-auto mb-8">
-          <h1 className="font-clash font-extrabold leading-[1.02] tracking-[-2px] text-[clamp(44px,7vw,92px)]">
-            <RevealText text="Your career isn't" className="text-white" delay={0.1} />
-            <br />
-            <RevealText text="a random guess." className="text-gradient-hot" delay={0.4} />
-          </h1>
-          <motion.p
-            initial={{ opacity: 0, y: 20 }}
-            animate={{ opacity: 1, y: 0 }}
-            transition={{ duration: 0.6, delay: 0.7 }}
-            className="font-jakarta text-[18px] text-white/60 max-w-[580px] mx-auto leading-relaxed mt-6"
-          >
-            Stop choosing your college path based on relative opinions. Skope evaluates your actual mindset and budget—brutally honestly—with real AI.
-          </motion.p>
-        </div>
-
-        {/* CTA Buttons */}
-        <motion.div
-          initial={{ opacity: 0, y: 20 }}
-          animate={{ opacity: 1, y: 0 }}
-          transition={{ duration: 0.6, delay: 0.9 }}
-          className="flex flex-wrap items-center justify-center gap-4 mb-10"
-        >
-          <button
-            onClick={handleStart}
-            className="btn-primary text-[16px] px-9 py-4 font-sora shadow-[0_0_30px_rgba(168,85,247,0.4)]"
-          >
-            Find My Career Vibe
-            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round">
-              <line x1="5" y1="12" x2="19" y2="12" />
-              <polyline points="12 5 19 12 12 19" />
-            </svg>
-          </button>
-
-          <button
-            onClick={() => document.getElementById('demo')?.scrollIntoView({ behavior: 'smooth' })}
-            className="btn-ghost text-[14px] px-8 py-[15px]"
-          >
-            See interactive demo
-          </button>
-        </motion.div>
-
-        {/* Trust Guarantee */}
-        <motion.p
-          initial={{ opacity: 0 }}
-          animate={{ opacity: 1 }}
-          transition={{ delay: 1.1 }}
-          className="font-mono text-[12px] text-white/30 uppercase tracking-wider"
-        >
-          8 Questions · ~7 Minutes · Zero Sponsored Recommendations
-        </motion.p>
-      </section>
-
-      {/* ══ MARQUEE TICKER ═════════════════════════════════ */}
-      <MarqueeTicker />
-
-      {/* ══ OVERSIZED STATS SHOWCASE ═══════════════════════ */}
-      <section className="relative z-10 py-20 px-5 max-w-[1100px] mx-auto">
-        <div className="grid grid-cols-2 md:grid-cols-4 gap-8">
-          {[
-            { value: 8, suffix: '', label: 'Diagnostic Questions' },
-            { value: 15, suffix: '+', label: 'Matched Career Paths' },
-            { value: 15, suffix: '+', label: 'Filtered Colleges' },
-            { value: 7, suffix: 'm', label: 'Avg Time to Report' },
-          ].map((s, i) => (
-            <motion.div
-              key={i}
-              initial={{ opacity: 0, y: 25 }}
-              whileInView={{ opacity: 1, y: 0 }}
-              viewport={{ once: true }}
-              transition={{ duration: 0.5, delay: i * 0.1 }}
-              className="relative p-6 glass-card text-center group hover:border-indigo-500/40"
-            >
-              <span className="font-mono text-[10px] text-indigo-400 absolute top-4 left-4">
-                0{i + 1} /
-              </span>
-              <p className="font-clash text-[clamp(40px,5vw,64px)] font-bold text-white leading-none mb-2 mt-4 group-hover:scale-105 transition-transform">
-                <Counter to={s.value} suffix={s.suffix} />
-              </p>
-              <p className="font-jakarta text-[13px] text-white/50">{s.label}</p>
-            </motion.div>
-          ))}
-        </div>
-      </section>
-
-      {/* ══ INTERACTIVE DEMO ═══════════════════════════════ */}
-      <section id="demo" className="relative z-10 py-24 px-5">
-        <div className="max-w-[900px] mx-auto text-center mb-12">
-          <span className="badge mb-4">Live Preview</span>
-          <h2 className="font-clash text-[clamp(32px,4.5vw,52px)] font-bold text-white tracking-tight">
-            See how Skope <span className="text-gradient-cool">analyzes your mindset</span>
-          </h2>
-        </div>
-        <InteractiveDemo />
-      </section>
-
-      {/* ══ ASYMMETRIC BENTO GRID ══════════════════════════ */}
-      <section className="relative z-10 py-24 px-5 max-w-[1100px] mx-auto">
-        <div className="text-center mb-16">
-          <span className="badge mb-4">Platform Features</span>
-          <h2 className="font-clash text-[clamp(32px,4.5vw,52px)] font-bold text-white tracking-tight">
-            Built different. <span className="text-gradient">No generic career tests.</span>
-          </h2>
-        </div>
-
-        <div className="grid grid-cols-1 md:grid-cols-3 gap-6">
-          <SpotlightBentoCard
-            icon="🎯"
-            title="Mindset & Archetype Vibe"
-            desc="Instead of standard job titles, Skope matches you to deep career archetypes (Analyst, Creator, Builder, Explorer) based on how you solve problems."
-            tag="Core AI Engine"
-            accent="#4f8ef7"
-            delay={0}
-          />
-
-          <SpotlightBentoCard
-            icon="🏫"
-            title="Real Indian Colleges"
-            desc="From IITs & NLUs to hidden gems across India, every college recommendation comes with genuine placement insights."
-            tag="Database"
-            accent="#a855f7"
-            delay={0.1}
-          />
-
-          <SpotlightBentoCard
-            icon="💰"
-            title="Budget-First Filter"
-            desc="You set your family budget upfront. Skope strictly excludes colleges outside your financial comfort zone."
-            tag="Financial Safety"
-            accent="#06b6d4"
-            delay={0.2}
-          />
-
-          <SpotlightBentoCard
-            icon="🔥"
-            title="Brutally Honest Mode"
-            desc="No sugarcoating. If your estimated marks make a target college a reach, Skope clearly states the hard truths and offers realistic alternatives."
-            tag="Unbiased"
-            accent="#f97316"
-            className="md:col-span-2"
-            delay={0.3}
-          />
-
-          <SpotlightBentoCard
-            icon="📅"
-            title="30-Day Action Roadmap"
-            desc="Receive 5 immediate, concrete steps to execute this week—from entrance exam prep to portfolio milestones."
-            tag="Execution"
-            accent="#10b981"
-            delay={0.4}
-          />
-        </div>
-      </section>
-
-      {/* ══ SCROLLYTELLING HOW IT WORKS ═════════════════════ */}
-      <section className="relative z-10 py-24 px-5 max-w-[1000px] mx-auto">
-        <div className="text-center mb-16">
-          <span className="badge mb-4">The Process</span>
-          <h2 className="font-clash text-[clamp(32px,4.5vw,52px)] font-bold text-white tracking-tight">
-            How your PathReport is created
-          </h2>
-        </div>
-
-        <div className="flex flex-col gap-8">
-          {[
-            {
-              step: '01',
-              title: 'The AI Diagnostic Interview',
-              desc: '8 adaptive questions. Skope asks follow-up questions tailored to your previous answers, probing for real strengths and genuine interests.',
-              icon: '🎤',
-            },
-            {
-              step: '02',
-              title: 'Budget & Marks Calibration',
-              desc: 'Input your estimated Class 12 marks, location preferences, and target annual tuition budget. Skope filters out unrealistic options instantly.',
-              icon: '⚙️',
-            },
-            {
-              step: '03',
-              title: 'PathReport Generation',
-              desc: 'Receive your comprehensive 15-career roadmap, college recommendations, reality checks, and parent alignment breakdown.',
-              icon: '📊',
-            },
-          ].map((item, idx) => (
-            <motion.div
-              key={idx}
-              initial={{ opacity: 0, x: -30 }}
-              whileInView={{ opacity: 1, x: 0 }}
-              viewport={{ once: true }}
-              transition={{ duration: 0.6, delay: idx * 0.15 }}
-              className="spotlight-card p-8 flex flex-col md:flex-row items-start md:items-center justify-between gap-6"
-            >
-              <div className="flex items-center gap-6">
-                <span className="font-mono text-[48px] font-extrabold text-indigo-500/40">
-                  {item.step}
+            <div className="relative z-10 w-full max-w-[1220px] mx-auto px-5 sm:px-8 pt-24 pb-12">
+              <motion.div
+                initial={{ opacity: 0, y: 20 }}
+                animate={{ opacity: 1, y: 0 }}
+                transition={{ duration: 0.65, ease: EASE_EXPO }}
+                className="max-w-[640px] text-left"
+              >
+                <span className="inline-flex items-center gap-2 px-3.5 py-1 rounded-full bg-[#0a162c]/85 border border-[#2563eb]/40 text-[12.5px] sm:text-[13px] text-[#60a5fa] font-semibold tracking-wide mb-5 backdrop-blur-md">
+                  Zero coaching copium · Built for Indian Class 12 reality
                 </span>
-                <div>
-                  <h3 className="font-clash text-[22px] font-bold text-white mb-2">{item.title}</h3>
-                  <p className="font-jakarta text-[14px] text-white/60 max-w-[600px] leading-relaxed">
-                    {item.desc}
+
+                <h1 className="font-jakarta font-bold text-[clamp(44px,6.8vw,82px)] leading-[0.98] tracking-[-0.035em] text-white mb-5">
+                  Careers that finally
+                  <br />
+                  make sense.
+                </h1>
+
+                <p className="text-[15px] sm:text-[16px] text-[#cbd5e1] leading-relaxed max-w-[560px] mb-7">
+                  Watching 2x one-shots at 2 AM while relatives ask about "IIT-B CSE"? Skip the delulu. Get 15 honest colleges, modern courses, and zero ad-funded noise.
+                </p>
+
+                <div className="flex flex-wrap items-center gap-4 mb-8">
+                  <motion.button
+                    type="button"
+                    whileHover={{ scale: 1.03 }}
+                    whileTap={{ scale: 0.97 }}
+                    onClick={handleStart}
+                    className="btn-nayo-emerald pl-6 pr-2.5 py-2 min-h-[48px]"
+                  >
+                    <span>{pathReport ? 'Open your PathReport' : 'Start your check-in'}</span>
+                    <span
+                      className="w-8 h-8 rounded-full bg-white text-[#2563eb] inline-flex items-center justify-center text-[13px] font-bold"
+                      aria-hidden="true"
+                    >
+                      ↗
+                    </span>
+                  </motion.button>
+
+                  <motion.a
+                    whileHover={{ scale: 1.03 }}
+                    whileTap={{ scale: 0.97 }}
+                    href="#diagnostic-preview"
+                    className="inline-flex items-center gap-2 rounded-full border border-white/25 bg-[#0a162c]/80 backdrop-blur-md text-[13.5px] font-medium text-white hover:border-[#60a5fa]/70 px-5 py-2.5 min-h-[48px] transition-colors no-underline"
+                  >
+                    Preview stream maps
+                  </motion.a>
+                </div>
+
+                <div className="flex flex-wrap items-center gap-x-6 gap-y-1 text-[12px] text-[#cbd5e1] font-medium">
+                  <span>8-turn adaptive check-in</span>
+                  <span>Budget-locked filter</span>
+                  <span>Zero sponsored colleges</span>
+                </div>
+              </motion.div>
+            </div>
+          </section>
+
+          {/* ══ 2. DARK EMERALD DOUBLE-BEZEL GUARDRAIL BENTO ═════════ */}
+          <section
+            id="why-skope"
+            className="relative py-20 sm:py-28 px-5 sm:px-8 border-t border-white/10"
+            style={{
+              backgroundColor: '#050b18',
+              backgroundImage:
+                'radial-gradient(65% 45% at 50% 0%, rgba(37, 99, 235, 0.12) 0%, transparent 72%)'
+            }}
+          >
+            <div className="max-w-[1220px] mx-auto">
+              <motion.div
+                initial={{ opacity: 0, y: 18 }}
+                whileInView={{ opacity: 1, y: 0 }}
+                viewport={{ once: true, amount: 0.25 }}
+                transition={{ duration: 0.55, ease: EASE_EXPO }}
+                className="max-w-[680px] mb-14"
+              >
+                <span className="inline-block px-3 py-1 rounded-full bg-[#2563eb]/15 border border-[#2563eb]/30 text-[#60a5fa] font-mono text-[11px] font-semibold uppercase tracking-wider mb-4">
+                  Real Talk · Zero Delulu
+                </span>
+                <h2 className="font-jakarta font-bold text-[clamp(34px,4.8vw,56px)] leading-[1.04] tracking-[-0.03em] text-white mb-4">
+                  Forget guesswork and Sharmaji ka beta advice
+                </h2>
+                <p className="text-[16px] text-[#cbd5e1] leading-relaxed">
+                  Everyone picks PCM/PCB on autopilot and spirals about 75% board cutoffs later. Skope checks your actual marks, skills, and family budget before naming one campus.
+                </p>
+              </motion.div>
+
+              <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
+                {/* Card 1: Double-bezel cutoff eligibility card */}
+                <motion.article
+                  initial={{ opacity: 0, y: 20 }}
+                  whileInView={{ opacity: 1, y: 0 }}
+                  viewport={{ once: true, amount: 0.2 }}
+                  transition={{ duration: 0.5, delay: 0.04, ease: EASE_EXPO }}
+                  whileHover={{ y: -6 }}
+                  className="rounded-[28px] border border-white/10 hover:border-[#2563eb]/40 bg-white/[0.02] p-2.5 flex flex-col transition-colors"
+                >
+                  <div
+                    className="h-[270px] rounded-[20px] border border-white/10 p-5 flex flex-col justify-between mb-4"
+                    style={{
+                      background:
+                        'radial-gradient(80% 70% at 75% 15%, rgba(37, 99, 235, 0.22), rgba(7, 21, 29, 0.96) 72%)'
+                    }}
+                  >
+                    <div className="flex items-center justify-between">
+                      <span className="px-2.5 py-0.5 rounded-full bg-[#2563eb] text-white font-mono text-[10px] font-bold">
+                        100% Verified
+                      </span>
+                      <span className="font-mono text-[10.5px] text-[#94a3b8]">Cutoffs</span>
+                    </div>
+
+                    <div className="space-y-2">
+                      {[
+                        { name: 'IIT Campuses', tier: 'JEE Adv · 97%+' },
+                        { name: 'DAIICT Gandhinagar', tier: 'JEE Main 75%+' },
+                        { name: 'IIT Bombay B.Des', tier: 'UCEED Path' }
+                      ].map((row) => (
+                        <div key={row.name} className="flex items-center justify-between gap-2 px-3 py-2.5 rounded-xl bg-white/[0.06] border border-white/10 text-[12px]">
+                          <span className="font-semibold text-white truncate">{row.name}</span>
+                          <span className="font-mono text-[10.5px] text-[#60a5fa] shrink-0">{row.tier}</span>
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+
+                    <div className="px-2.5 pb-2.5">
+                    <h3 className="text-[18px] font-bold text-white mb-1.5">
+                      No More Cutoff Copium
+                    </h3>
+                    <p className="text-[13.5px] text-[#94a3b8] leading-relaxed">
+                      Mock percentile under 90? Skope flags unreachable Tier-1 fantasies immediately instead of feeding you 2 AM drop-year delusion.
+                    </p>
+                  </div>
+                </motion.article>
+
+                {/* Card 2: Double-bezel animated ROI comparison card */}
+                <motion.article
+                  initial={{ opacity: 0, y: 20 }}
+                  whileInView={{ opacity: 1, y: 0 }}
+                  viewport={{ once: true, amount: 0.2 }}
+                  transition={{ duration: 0.5, delay: 0.12, ease: EASE_EXPO }}
+                  whileHover={{ y: -6 }}
+                  className="rounded-[28px] border border-white/10 hover:border-[#2563eb]/40 bg-white/[0.02] p-2.5 flex flex-col transition-colors"
+                >
+                  <div
+                    className="h-[270px] rounded-[20px] border border-white/10 p-5 flex flex-col justify-between mb-4"
+                    style={{
+                      background:
+                        'radial-gradient(75% 65% at 25% 15%, rgba(37, 99, 235, 0.18), rgba(7, 21, 29, 0.96) 72%)'
+                    }}
+                  >
+                    <div className="flex items-center justify-between text-[11px] font-mono">
+                      <span className="text-[#cbd5e1]">5 HIDDEN GEMS</span>
+                      <span className="px-2.5 py-0.5 rounded-full bg-white/[0.08] border border-white/15 text-[#60a5fa] font-semibold">
+                        Unpaid
+                      </span>
+                    </div>
+
+                    <div className="space-y-3.5 my-auto">
+                      <div>
+                        <div className="flex justify-between text-[11.5px] mb-1.5">
+                          <span className="text-white font-semibold">DAIICT / Plaksha Gems</span>
+                          <span className="font-mono text-[#60a5fa] font-semibold">High ROI</span>
+                        </div>
+                        <div className="w-full h-5 rounded-r-full bg-white/[0.04] overflow-hidden">
+                          <motion.div
+                            initial={{ width: 0 }}
+                            whileInView={{ width: '86%' }}
+                            viewport={{ once: true }}
+                            transition={{ duration: 0.85, ease: EASE_EXPO }}
+                            className="h-full rounded-r-full bg-gradient-to-r from-[#1d4ed8] to-[#60a5fa]"
+                          />
+                        </div>
+                      </div>
+                      <div>
+                        <div className="flex justify-between text-[11.5px] mb-1.5">
+                          <span className="text-[#94a3b8]">Hyped Private Tier-3</span>
+                          <span className="font-mono text-[#94a3b8]">Low ROI</span>
+                        </div>
+                        <div className="w-full h-5 rounded-r-full bg-white/[0.04] overflow-hidden">
+                          <motion.div
+                            initial={{ width: 0 }}
+                            whileInView={{ width: '42%' }}
+                            viewport={{ once: true }}
+                            transition={{ duration: 0.85, delay: 0.1, ease: EASE_EXPO }}
+                            className="h-full rounded-r-full bg-gradient-to-r from-[#475569] to-[#94a3b8]"
+                          />
+                        </div>
+                      </div>
+                    </div>
+
+                    <p className="font-mono text-[10.5px] text-[#94a3b8]">
+                      Filtered strictly inside your annual fee cap
+                    </p>
+                  </div>
+
+                  <div className="px-2.5 pb-2.5">
+                    <h3 className="text-[18px] font-bold text-white mb-1.5">
+                      Hidden Gems Over Tier-3 Hype
+                    </h3>
+                    <p className="text-[13.5px] text-[#94a3b8] leading-relaxed">
+                      Unlocks underrated high-ROI campuses like DAIICT, Plaksha, Krea, and IISERs without bursting your parents' fee ceiling.
+                    </p>
+                  </div>
+                </motion.article>
+
+                {/* Card 3: Double-bezel What-If modeling card */}
+                <motion.article
+                  initial={{ opacity: 0, y: 20 }}
+                  whileInView={{ opacity: 1, y: 0 }}
+                  viewport={{ once: true, amount: 0.2 }}
+                  transition={{ duration: 0.5, delay: 0.2, ease: EASE_EXPO }}
+                  whileHover={{ y: -6 }}
+                  className="rounded-[28px] border border-white/10 hover:border-[#2563eb]/40 bg-white/[0.02] p-2.5 flex flex-col transition-colors"
+                >
+                  <div
+                    className="h-[270px] rounded-[20px] border border-white/10 p-5 flex flex-col justify-between mb-4"
+                    style={{
+                      background:
+                        'radial-gradient(75% 60% at 80% 80%, rgba(37, 99, 235, 0.2), rgba(7, 21, 29, 0.96) 72%)'
+                    }}
+                  >
+                    <div className="bg-white/[0.06] rounded-2xl p-3.5 border border-white/10">
+                      <span className="font-mono text-[10px] uppercase tracking-wider text-[#60a5fa] font-semibold block mb-1">
+                        What-If Scenario
+                      </span>
+                      <p className="text-[12px] font-medium text-white leading-relaxed">
+                        "What if my boards land at 76% and I pivot to Design or Analytics?"
+                      </p>
+                    </div>
+                    <div className="bg-[#0b202b] text-white rounded-2xl p-3.5 border border-[#2563eb]/30">
+                      <p className="text-[12px] text-[#e2e8f0] leading-relaxed">
+                        Recomputes 3 careers, 15 colleges, and backup exams instantly without restarting.
+                      </p>
+                    </div>
+                  </div>
+
+                  <div className="px-2.5 pb-2.5">
+                    <h3 className="text-[18px] font-bold text-white mb-1.5">
+                      Plot-Twist &amp; Backup Testing
+                    </h3>
+                    <p className="text-[13.5px] text-[#94a3b8] leading-relaxed">
+                      Boards going south or hate rotational physics? Simulate any What-If pivot inside your report in one click.
+                    </p>
+                  </div>
+                </motion.article>
+              </div>
+            </div>
+          </section>
+
+          {/* ══ 3. STREAM EXPLORER DOUBLE-BEZEL GLASS SECTION ═══════ */}
+          <section id="diagnostic-preview" className="bg-[#050b18] py-16 sm:py-24 px-4 sm:px-8 border-t border-white/10">
+            <div className="max-w-[1220px] mx-auto rounded-[32px] border border-white/10 bg-white/[0.02] p-2.5 shadow-2xl">
+              <div
+                className="rounded-[24px] border border-white/10 p-6 sm:p-12 lg:p-14 grid grid-cols-1 lg:grid-cols-12 gap-10 items-start"
+                style={{
+                  background:
+                    'radial-gradient(60% 60% at 85% 20%, rgba(37, 99, 235, 0.16) 0%, rgba(6, 18, 26, 0.96) 72%)'
+                }}
+              >
+                <div className="lg:col-span-5">
+                  <p className="font-mono text-[11px] uppercase tracking-wider text-[#60a5fa] font-semibold mb-3">
+                    Stream Explorer
                   </p>
+                  <h2 className="font-jakarta font-bold text-[clamp(32px,4.2vw,48px)] leading-[1.05] tracking-[-0.03em] text-white mb-4">
+                    Built for paths that actually hold up
+                  </h2>
+                  <p className="text-[14.5px] text-[#cbd5e1] leading-relaxed mb-7">
+                    Eight light conversational questions separate genuine interest from herd pressure. Pick a focus below to preview how Skope reframes your choices.
+                  </p>
+
+                  <div className="flex flex-col gap-2" role="tablist" aria-label="Sample student interests">
+                    {Object.keys(STREAM_PREVIEWS).map((key) => {
+                      const active = selectedStream === key
+                      return (
+                        <motion.button
+                          key={key}
+                          type="button"
+                          role="tab"
+                          aria-selected={active}
+                          whileHover={{ x: 4 }}
+                          whileTap={{ scale: 0.99 }}
+                          onClick={() => setSelectedStream(key)}
+                          className={`text-left px-4 py-3 rounded-2xl border text-[13.5px] font-semibold transition-all flex items-center justify-between min-h-[44px] ${
+                            active
+                              ? 'bg-gradient-to-r from-[#2563eb] to-[#60a5fa] text-white border-transparent shadow-lg'
+                              : 'bg-white/[0.04] border-white/15 text-[#cbd5e1] hover:text-white hover:border-[#2563eb]/50'
+                          }`}
+                        >
+                          <span>{key}</span>
+                          <span className={`font-mono text-[11px] ${active ? 'text-white font-bold' : 'text-[#94a3b8]'}`}>
+                            {active ? 'Selected' : 'Preview ↗'}
+                          </span>
+                        </motion.button>
+                      )
+                    })}
+                  </div>
+                </div>
+
+                <div className="lg:col-span-7">
+                  <AnimatePresence mode="wait">
+                    <motion.div
+                      key={selectedStream}
+                      role="tabpanel"
+                      initial={{ opacity: 0, y: 10 }}
+                      animate={{ opacity: 1, y: 0 }}
+                      exit={{ opacity: 0, y: -8 }}
+                      transition={{ duration: 0.25, ease: EASE_EXPO }}
+                      className="rounded-[24px] bg-[#050b18]/80 backdrop-blur-2xl border border-white/15 p-6 sm:p-8 shadow-2xl"
+                    >
+                      <div className="flex flex-wrap items-center justify-between gap-3 pb-5 mb-6 border-b border-white/15">
+                        <div>
+                          <span className="font-mono text-[11px] uppercase tracking-wider text-[#94a3b8] block mb-1">
+                            Sample Archetype
+                          </span>
+                          <h3 className="font-jakarta font-bold text-[30px] leading-none text-white">
+                            {activePreview.archetype}
+                          </h3>
+                        </div>
+                        <span className="font-mono text-[11px] px-3 py-1 rounded-full bg-[#2563eb]/15 border border-[#2563eb]/30 text-[#60a5fa] font-semibold">
+                          {selectedStream}
+                        </span>
+                      </div>
+
+                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-6 mb-6">
+                        <div>
+                          <h4 className="font-mono text-[11px] uppercase tracking-wider text-[#94a3b8] mb-2.5">
+                            Matching Careers
+                          </h4>
+                          <ul className="space-y-2 text-[13.5px] text-white">
+                            {activePreview.careers.map((career) => (
+                              <li key={career} className="px-3.5 py-2.5 rounded-xl bg-white/[0.04] border border-white/10">
+                                {career}
+                              </li>
+                            ))}
+                          </ul>
+                        </div>
+
+                        <div>
+                          <h4 className="font-mono text-[11px] uppercase tracking-wider text-[#94a3b8] mb-2.5">
+                            Relevant Entrance Paths
+                          </h4>
+                          <div className="flex flex-wrap gap-2">
+                            {activePreview.exams.map((exam) => (
+                              <span
+                                key={exam}
+                                className="font-mono text-[12px] px-3 py-1.5 rounded-xl bg-white/[0.04] border border-white/10 text-white"
+                              >
+                                {exam}
+                              </span>
+                            ))}
+                          </div>
+                        </div>
+                      </div>
+
+                      <div className="rounded-2xl bg-white/[0.04] border border-white/10 p-4 mb-6">
+                        <p className="text-[13.5px] text-[#cbd5e1] leading-relaxed">
+                          {activePreview.note}
+                        </p>
+                      </div>
+
+                      <motion.button
+                        type="button"
+                        whileHover={{ scale: 1.02 }}
+                        whileTap={{ scale: 0.97 }}
+                        onClick={handleStart}
+                        className="btn-nayo-emerald pl-5 pr-2 py-2 min-h-[44px]"
+                      >
+                        <span>Run your own 8-step check-in</span>
+                        <span className="w-7 h-7 rounded-full bg-white text-[#2563eb] inline-flex items-center justify-center text-xs font-bold" aria-hidden="true">
+                          ↗
+                        </span>
+                      </motion.button>
+                    </motion.div>
+                  </AnimatePresence>
                 </div>
               </div>
-              <span className="text-4xl p-4 rounded-2xl bg-white/5 border border-white/10">
-                {item.icon}
-              </span>
-            </motion.div>
-          ))}
-        </div>
-      </section>
-
-      {/* ══ FAQ SECTION ════════════════════════════════════ */}
-      <section className="relative z-10 py-24 px-5 max-w-[800px] mx-auto">
-        <div className="text-center mb-16">
-          <span className="badge mb-4">FAQ</span>
-          <h2 className="font-clash text-[clamp(32px,4.5vw,52px)] font-bold text-white tracking-tight">
-            Frequently Asked Questions
-          </h2>
-        </div>
-
-        <div className="glass-card p-8 rounded-[32px]">
-          {FAQ_LIST.map((item, idx) => (
-            <FAQItem key={idx} q={item.q} a={item.a} index={idx} />
-          ))}
-        </div>
-      </section>
-
-      {/* ══ FULL-SCREEN SPOTLIGHT CTA ═══════════════════════ */}
-      <section className="relative z-10 py-32 px-5 text-center">
-        <div
-          className="absolute top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2 w-[600px] h-[400px] pointer-events-none"
-          style={{
-            background: 'radial-gradient(ellipse, rgba(168,85,247,0.2) 0%, rgba(79,142,247,0.1) 40%, transparent 70%)',
-            filter: 'blur(80px)',
-          }}
-        />
-
-        <div className="max-w-[700px] mx-auto relative">
-          <h2 className="font-clash text-[clamp(36px,6vw,68px)] font-extrabold text-white tracking-tight mb-6">
-            Ready to find your <span className="text-gradient-hot">actual scope?</span>
-          </h2>
-          <p className="font-jakarta text-[17px] text-white/60 mb-10 max-w-[500px] mx-auto">
-            Takes 7 minutes. 100% free. Get your personalized career & college PathReport now.
-          </p>
-
-          <div className="flex flex-col sm:flex-row items-center justify-center gap-4">
-            <button
-              onClick={handleStart}
-              className="btn-primary text-[17px] px-10 py-4 font-sora w-full sm:w-auto shadow-[0_0_40px_rgba(236,72,153,0.4)]"
-            >
-              Find My Career Vibe →
-            </button>
-
-            <a
-              href="https://discord.gg/ANeWgGASWm"
-              target="_blank"
-              rel="noopener noreferrer"
-              className="btn-ghost text-[15px] px-8 py-4 font-sora w-full sm:w-auto flex items-center justify-center gap-2 text-[#5865F2]"
-            >
-              <svg width="20" height="20" viewBox="0 0 127.14 96.36" fill="currentColor">
-                <path d="M107.7,8.07A105.15,105.15,0,0,0,77.26,0a77.19,77.19,0,0,0-3.3,6.83A96.67,96.67,0,0,0,53.22,6.83,77.19,77.19,0,0,0,49.88,0,105.15,105.15,0,0,0,19.44,8.07C3.66,31.58-1.86,54.65,1,77.53A105.73,105.73,0,0,0,32,96.36a77.7,77.7,0,0,0,6.63-10.85,68.43,68.43,0,0,1-10.5-5c1-.73,2-1.5,2.92-2.3a75.7,75.7,0,0,0,85.22,0c.9.8,1.91,1.57,2.92,2.3a68.43,68.43,0,0,1-10.5,5,77.7,77.7,0,0,0,6.63,10.85,105.73,105.73,0,0,0,31.6-18.83C129.58,49.38,123.38,26.54,107.7,8.07ZM42.45,65.69C36.18,65.69,31,60,31,53S36.18,40.36,42.45,40.36,53.83,46,53.83,53,48.72,65.69,42.45,65.69Zm42.24,0C78.41,65.69,73.24,60,73.24,53S78.41,40.36,84.69,40.36,96.07,46,96.07,53,91,65.69,84.69,65.69Z" />
-              </svg>
-              Join Discord
-            </a>
-          </div>
-        </div>
-      </section>
-
-      {/* ══ FOOTER ═════════════════════════════════════════ */}
-      <footer className="relative z-10 border-t border-white/10 py-12 px-5 bg-black/60 backdrop-blur-xl">
-        <div className="max-w-[1100px] mx-auto flex flex-col sm:flex-row items-center justify-between gap-6">
-          <div>
-            <div className="flex items-center gap-2">
-              <span className="font-clash text-[22px] font-bold text-white">Skope</span>
-              <span className="badge text-[9px] py-0.5 px-2">Made in India 🇮🇳</span>
             </div>
-            <p className="font-jakarta text-[13px] text-white/40 mt-1">
-              Building intelligent career transparency for Indian students.
-            </p>
-          </div>
+          </section>
 
-          <div className="flex items-center gap-6 font-jakarta text-[13px] text-white/50">
-            <a href="https://discord.gg/ANeWgGASWm" target="_blank" rel="noopener noreferrer" className="hover:text-white transition-colors">
-              Discord
-            </a>
-            <span>•</span>
-            <span>© 2026 Skope</span>
+          {/* ══ 4. COHESIVE DARK FAQ ════════════════════════════════ */}
+          <section id="faq" className="bg-[#050b18] text-white py-20 sm:py-24 px-5 sm:px-8 border-t border-white/10">
+            <div className="max-w-[1220px] mx-auto grid grid-cols-1 lg:grid-cols-12 gap-10">
+              <div className="lg:col-span-4">
+                <span className="inline-block px-3 py-1 rounded-full bg-white/[0.06] border border-white/15 text-[#60a5fa] font-mono text-[11px] font-semibold uppercase tracking-wider mb-4">
+                  FAQ
+                </span>
+                <h2 className="font-jakarta font-bold text-[clamp(30px,3.8vw,44px)] leading-[1.08] tracking-[-0.03em] text-white">
+                  Questions students actually ask
+                </h2>
+              </div>
+
+              <div className="lg:col-span-8 border-t border-white/15">
+                {FAQ_LIST.map((item, idx) => {
+                  const isOpen = openFaq === idx
+                  return (
+                    <div key={item.q} className="border-b border-white/15">
+                      <button
+                        type="button"
+                        aria-expanded={isOpen}
+                        onClick={() => setOpenFaq(isOpen ? -1 : idx)}
+                        className="w-full py-5 text-left flex items-center justify-between gap-4 bg-transparent border-none text-white min-h-[48px]"
+                      >
+                        <span className="text-[16px] sm:text-[17px] font-semibold">
+                          {item.q}
+                        </span>
+                        <span className="font-mono text-[18px] text-[#60a5fa] shrink-0" aria-hidden="true">
+                          {isOpen ? '-' : '+'}
+                        </span>
+                      </button>
+                      <AnimatePresence initial={false}>
+                        {isOpen && (
+                          <motion.div
+                            initial={{ opacity: 0, height: 0 }}
+                            animate={{ opacity: 1, height: 'auto' }}
+                            exit={{ opacity: 0, height: 0 }}
+                            transition={{ duration: 0.22, ease: EASE_EXPO }}
+                            className="overflow-hidden"
+                          >
+                            <p className="pb-5 pr-8 text-[14.5px] text-[#94a3b8] leading-relaxed">
+                              {item.a}
+                            </p>
+                          </motion.div>
+                        )}
+                      </AnimatePresence>
+                    </div>
+                  )
+                })}
+              </div>
+            </div>
+          </section>
+
+          {/* ══ 5. CLOSING CTA ══════════════════════════════════════ */}
+          <section
+            className="text-white py-20 sm:py-24 px-5 sm:px-8 border-t border-white/10"
+            style={{
+              backgroundColor: '#050b18',
+              backgroundImage:
+                'radial-gradient(50% 60% at 50% 50%, rgba(37, 99, 235, 0.14) 0%, transparent 72%)'
+            }}
+          >
+            <div className="max-w-[780px] mx-auto text-center">
+              <h2 className="font-jakarta font-bold text-[clamp(36px,5vw,60px)] leading-[1.04] tracking-[-0.03em] text-white mb-5">
+                Know where you stand before locking your next four years.
+              </h2>
+              <p className="text-[15.5px] text-[#cbd5e1] max-w-[520px] mx-auto mb-8 leading-relaxed">
+                Free for Class 12 students across all Indian streams. Continue with an account or test immediately in Guest Mode.
+              </p>
+              <div className="flex flex-wrap items-center justify-center gap-3">
+                <motion.button
+                  type="button"
+                  whileHover={{ scale: 1.02 }}
+                  whileTap={{ scale: 0.97 }}
+                  onClick={handleStart}
+                  className="btn-nayo-emerald pl-6 pr-2.5 py-2 min-h-[48px]"
+                >
+                  <span>Start your check-in</span>
+                  <span className="w-8 h-8 rounded-full bg-white text-[#2563eb] inline-flex items-center justify-center text-xs font-bold" aria-hidden="true">
+                    ↗
+                  </span>
+                </motion.button>
+                <a
+                  href="https://discord.gg/ANeWgGASWm"
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="btn-ghost text-[14px] px-6 py-3 min-h-[48px] hover:border-[#60a5fa]/60"
+                >
+                  Join student Discord
+                </a>
+              </div>
+            </div>
+          </section>
+        </main>
+
+        <footer className="bg-[#050b18] border-t border-white/10 py-8 px-5 sm:px-8">
+          <div className="max-w-[1220px] mx-auto flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4 text-[13px] text-[#94a3b8]">
+            <div className="flex items-center gap-3">
+              <span className="font-semibold text-white">Skope</span>
+              <span>Career and college discovery for Class 12 students in India.</span>
+            </div>
+            <div className="flex items-center gap-5">
+              <a href="https://discord.gg/ANeWgGASWm" target="_blank" rel="noopener noreferrer" className="hover:text-white">
+                Discord
+              </a>
+              <button
+                type="button"
+                onClick={() => navigate('/login')}
+                className="hover:text-white bg-transparent border-none text-[#94a3b8] text-[13px]"
+              >
+                Sign in
+              </button>
+              <span>2026</span>
+            </div>
           </div>
-        </div>
-      </footer>
-    </div>
+        </footer>
+      </div>
+    </MotionConfig>
   )
 }

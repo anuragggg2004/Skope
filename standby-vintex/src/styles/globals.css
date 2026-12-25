@@ -1,0 +1,153 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+/* ══════════════════════════════════════════════════════
+   SKOPE — VINTEX WARM SAND & STUDIO WHITE DESIGN SYSTEM (STANDBY)
+   Warm sand-linen canvas · Crisp studio white cards · Sunny gold & cobalt accents
+   ══════════════════════════════════════════════════════ */
+
+:root {
+  --bg:            #f3efe9;
+  --bg-dune:       #e8e0d6;
+  --surface:       #ffffff;
+  --surface-soft:  rgba(255, 255, 255, 0.78);
+  --surface-chip:  #e8e2da;
+
+  --ink-dark:      #111111;
+  --ink-muted:     #5c5955;
+  --ink-subtle:    #78736d;
+
+  --accent-gold:   #f3cb45;
+  --accent-cobalt: #4f5de8;
+  --accent-mint:   #2fb36d;
+  --accent-coral:  #d63b2f;
+
+  --border-light:  rgba(17, 17, 17, 0.08);
+  --shadow-card:   0 20px 44px -18px rgba(17, 17, 17, 0.10);
+  --ease-expo:     cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+*, *::before, *::after {
+  margin: 0;
+  padding: 0;
+  box-sizing: border-box;
+}
+
+html {
+  scroll-behavior: smooth;
+  font-size: 16px;
+}
+
+body {
+  font-family: 'Plus Jakarta Sans', system-ui, -apple-system, sans-serif;
+  background-color: var(--bg);
+  background-image: url('/vintex-sand-bg.jpg');
+  background-size: cover;
+  background-position: center bottom;
+  background-attachment: fixed;
+  color: var(--ink-dark);
+  min-height: 100vh;
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+  overflow-x: hidden;
+}
+
+a[href],
+button:not(:disabled),
+summary,
+select:not(:disabled),
+label[for],
+input[type="checkbox"]:not(:disabled),
+input[type="radio"]:not(:disabled),
+[role="button"]:not([aria-disabled="true"]),
+[role="tab"]:not([aria-disabled="true"]) {
+  cursor: pointer;
+}
+
+button:disabled,
+input:disabled,
+select:disabled,
+textarea:disabled,
+[aria-disabled="true"] {
+  cursor: not-allowed;
+}
+
+a:focus-visible,
+button:focus-visible,
+input:focus-visible,
+textarea:focus-visible,
+select:focus-visible,
+[tabindex]:focus-visible {
+  outline: 2px solid var(--ink-dark);
+  outline-offset: 2px;
+}
+
+.font-editorial { font-family: 'Instrument Serif', Georgia, serif; }
+.font-clash     { font-family: 'Instrument Serif', Georgia, serif; }
+.font-jakarta   { font-family: 'Plus Jakarta Sans', system-ui, sans-serif; }
+.font-dm        { font-family: 'Plus Jakarta Sans', system-ui, sans-serif; }
+.font-mono      { font-family: 'JetBrains Mono', monospace; }
+
+.vintex-card {
+  background: var(--surface);
+  border: 1px solid var(--border-light);
+  border-radius: 26px;
+  box-shadow: var(--shadow-card);
+}
+
+.btn-pill-dark {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  font-family: 'Plus Jakarta Sans', sans-serif;
+  font-weight: 600;
+  font-size: 13.5px;
+  background: #111111;
+  color: #ffffff;
+  padding: 11px 22px;
+  border-radius: 9999px;
+  border: 1px solid transparent;
+  transition: background-color 0.2s ease, transform 0.15s ease;
+}
+.btn-pill-dark:hover {
+  background: #262626;
+}
+.btn-pill-dark:active {
+  transform: scale(0.98);
+}
+
+.btn-pill-soft {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  font-family: 'Plus Jakarta Sans', sans-serif;
+  font-weight: 600;
+  font-size: 13.5px;
+  background: #ffffff;
+  color: #111111;
+  padding: 11px 20px;
+  border-radius: 9999px;
+  border: 1px solid rgba(17, 17, 17, 0.12);
+  transition: border-color 0.2s ease, background-color 0.2s ease;
+}
+.btn-pill-soft:hover {
+  background: #faf8f5;
+  border-color: rgba(17, 17, 17, 0.28);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  html { scroll-behavior: auto; }
+  *, *::before, *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+  }
+}
+
+::selection {
+  background: rgba(243, 203, 69, 0.55);
+  color: #111111;
+}

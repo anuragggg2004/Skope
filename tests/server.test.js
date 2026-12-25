@@ -2,6 +2,7 @@ import { describe, it, expect, vi, beforeEach } from 'vitest'
 import request from 'supertest'
 import app from '../server.js'
 import mongoose from 'mongoose'
+import { signUserToken } from '../server/jwtAuth.js'
 
 // Mock database connection on mongoose
 vi.spyOn(mongoose, 'connect').mockResolvedValue(null)
@@ -27,6 +28,11 @@ const mockFetch = vi.fn().mockImplementation(() => {
 })
 global.fetch = mockFetch
 
+const testAuthHeader = () => {
+  const token = signUserToken({ uid: 'test-uid', email: 'student@anuraggg.tech', displayName: 'Test Student' })
+  return `Bearer ${token}`
+}
+
 describe('Skope Server Audit & Hardening Tests', () => {
   beforeEach(() => {
     vi.clearAllMocks()
@@ -38,7 +44,8 @@ describe('Skope Server Audit & Hardening Tests', () => {
       const response = await request(app)
         .post('/api/conversation-start')
         .set('Origin', 'http://localhost:5173')
-        
+        .set('Authorization', testAuthHeader())
+
       expect(response.headers['access-control-allow-origin']).toBe('http://localhost:5173')
     })
 
@@ -46,7 +53,7 @@ describe('Skope Server Audit & Hardening Tests', () => {
       const response = await request(app)
         .post('/api/conversation-start')
         .set('Origin', 'http://attacker.com')
-        
+
       expect(response.headers['access-control-allow-origin']).toBeUndefined()
     })
   })
@@ -55,6 +62,7 @@ describe('Skope Server Audit & Hardening Tests', () => {
     it('should return 400 Bad Request when /api/adaptive-questions is missing required properties', async () => {
       const response = await request(app)
         .post('/api/adaptive-questions')
+        .set('Authorization', testAuthHeader())
         .send({ answers: { q1: 'PCM' } }) // missing q2 and q3
 
       expect(response.status).toBe(400)
@@ -65,6 +73,7 @@ describe('Skope Server Audit & Hardening Tests', () => {
     it('should return 400 Bad Request when /api/next-question payload is empty', async () => {
       const response = await request(app)
         .post('/api/next-question')
+        .set('Authorization', testAuthHeader())
         .send({}) // empty payload
 
       expect(response.status).toBe(400)
@@ -74,8 +83,10 @@ describe('Skope Server Audit & Hardening Tests', () => {
 
   describe('Security Headers', () => {
     it('should verify that Helmet security headers are present', async () => {
-      const response = await request(app).post('/api/conversation-start')
-      
+      const response = await request(app)
+        .post('/api/conversation-start')
+        .set('Authorization', testAuthHeader())
+
       expect(response.headers['x-dns-prefetch-control']).toBe('off')
       expect(response.headers['x-frame-options']).toBe('SAMEORIGIN')
       expect(response.headers['x-content-type-options']).toBe('nosniff')
@@ -88,7 +99,7 @@ describe('Skope Server Audit & Hardening Tests', () => {
         .post('/api/save-report')
         .send({
           userId: 'test-uid',
-          email: 'student@skope.ai',
+          email: 'student@anuraggg.tech',
           reportData: {}
         })
 
@@ -111,6 +122,206 @@ describe('Skope Server Audit & Hardening Tests', () => {
 
       expect(response.status).toBe(401)
       expect(response.body.error).toContain('Unauthorized')
+    })
+
+    it('should deny unauthenticated access to AI endpoints', async () => {
+      const endpoints = [
+        ['/api/conversation-start', {}],
+        ['/api/adaptive-questions', { answers: { q1: 'a', q2: 'b', q3: 'c' } }],
+        ['/api/next-question', { answers: { q1: 'a' } }],
+        ['/api/generate-report', { phase1: { q1: 'a', q2: 'b', q3: 'c' } }],
+        ['/api/chat', { message: 'hello', pathreport: {} }],
+        ['/api/what-if', { scenario: 'switch stream', pathreport: {} }]
+      ]
+
+      for (const [route, body] of endpoints) {
+        const res = await request(app).post(route).send(body)
+        expect(res.status).toBe(401)
+      }
+    })
+
+    it('should issue a guest JWT via /api/auth/guest and authorize AI calls', async () => {
+      const guestRes = await request(app).post('/api/auth/guest')
+      expect(guestRes.status).toBe(200)
+      expect(guestRes.body.success).toBe(true)
+      expect(guestRes.body.token).toBeTruthy()
+      expect(guestRes.body.user?.isAnonymous).toBe(true)
+
+      const aiRes = await request(app)
+        .post('/api/conversation-start')
+        .set('Authorization', `Bearer ${guestRes.body.token}`)
+
+      expect(aiRes.status).toBe(200)
+      expect(aiRes.body.question).toBeTruthy()
+    })
+  })
+
+  describe('RAG Retrieval & Payload Limits', () => {
+    it('should inject nested college data from knowledge_base.json into /api/chat', async () => {
+      const res = await request(app)
+        .post('/api/chat')
+        .set('Authorization', testAuthHeader())
+        .send({
+          message: 'Tell me about Delhi Technological University fees and placements',
+          pathreport: { profile_summary: 'PCM student' },
+          history: []
+        })
+
+      expect(res.status).toBe(200)
+      expect(mockFetch).toHaveBeenCalled()
+      const aiPayload = JSON.parse(mockFetch.mock.calls[0][1].body)
+      const systemText = aiPayload.system_instruction.parts[0].text
+      expect(systemText).toContain('Delhi Technological University (DTU)')
+      expect(systemText).toContain('₹2,29,000')
+      expect(systemText).toContain('₹15 LPA')
+    })
+
+    it('should accept PathReport payloads larger than 50kb', async () => {
+      const largeSummary = 'x'.repeat(70000)
+      const res = await request(app)
+        .post('/api/chat')
+        .set('Authorization', testAuthHeader())
+        .send({
+          message: 'Compare options',
+          pathreport: { profile_summary: largeSummary },
+          history: []
+        })
+
+      expect(res.status).toBe(200)
+    })
+  })
+
+  describe('Admin & URL Route Hardening', () => {
+    it('should reject unauthenticated requests to /api/admin/verify', async () => {
+      const res = await request(app).get('/api/admin/verify')
+      expect(res.status).toBe(401)
+    })
+
+    it('should reject forged admin tokens at /api/admin/verify', async () => {
+      const res = await request(app)
+        .get('/api/admin/verify')
+        .set('Authorization', 'Bearer forged-admin-token')
+      expect(res.status).toBe(401)
+    })
+
+    it('should block cross-user tampering on /api/admin/sync-user', async () => {
+      const res = await request(app)
+        .post('/api/admin/sync-user')
+        .set('Authorization', testAuthHeader('student-123'))
+        .send({
+          uid: 'victim-999',
+          email: 'victim@example.com',
+          displayName: 'Tampered'
+        })
+      expect(res.status).toBe(403)
+    })
+
+    it('should reject unauthenticated requests to /api/upgrade-report', async () => {
+      const res = await request(app)
+        .post('/api/upgrade-report')
+        .send({ pathreport: { profile_summary: 'Legacy PCM profile' } })
+      expect(res.status).toBe(401)
+    })
+
+    it('should reject unauthenticated requests to /api/admin/upgrade-reports', async () => {
+      const res = await request(app).post('/api/admin/upgrade-reports').send({ limit: 5 })
+      expect(res.status).toBe(401)
+    })
+  })
+
+  describe('All-India AISHE & Course Directory', () => {
+    it('should return national AISHE and course counts from /api/directory/meta', async () => {
+      const res = await request(app).get('/api/directory/meta')
+      expect(res.status).toBe(200)
+      expect(res.body.success).toBe(true)
+      expect(res.body.totalInstitutions).toBeGreaterThan(70000)
+      expect(res.body.totalCurated).toBeGreaterThan(200)
+      expect(res.body.totalCourses).toBeGreaterThan(15)
+    })
+
+    it('should search district/rural AISHE institutions via /api/directory/colleges', async () => {
+      const res = await request(app).get('/api/directory/colleges?q=Nicobars&limit=5')
+      expect(res.status).toBe(200)
+      expect(res.body.success).toBe(true)
+      expect(res.body.total).toBeGreaterThan(0)
+      expect(res.body.colleges[0].aishe_code).toBeTruthy()
+    })
+
+    it('should filter Indian UG/integrated courses via /api/directory/courses', async () => {
+      const res = await request(app).get('/api/directory/courses?q=VLSI')
+      expect(res.status).toBe(200)
+      expect(res.body.success).toBe(true)
+      expect(res.body.total).toBeGreaterThan(0)
+      expect(res.body.courses[0].name).toContain('VLSI')
+    })
+
+    it('should inject AISHE rural/district & Indian course context into /api/chat', async () => {
+      const res = await request(app)
+        .post('/api/chat')
+        .set('Authorization', testAuthHeader())
+        .send({
+          message: 'Tell me about Mahatma Gandhi Govt. College North Andaman reviews and B.Tech VLSI',
+          pathreport: { profile_summary: 'PCM student' },
+          history: []
+        })
+      expect(res.status).toBe(200)
+      const aiPayload = JSON.parse(mockFetch.mock.calls[0][1].body)
+      const systemText = aiPayload.system_instruction.parts[0].text
+      expect(systemText).toContain('C-6547')
+      expect(systemText).toContain('VLSI')
+      expect(aiPayload.tools).toEqual([{ googleSearch: {} }])
+    })
+
+    it('should filter REJECT decisions in /api/generate-report adversarial audit pass', async () => {
+      const draftReport = {
+        profile_metrics: { boardPercentage: 82, jeePercentile: 85, estimatedBudget: 400000 },
+        colleges: [
+          { name: 'Verified Good Fit College', location: 'Pune, Maharashtra', type: 'Private' },
+          { name: 'Unverified Overpriced College', location: 'Delhi', type: 'Private' }
+        ],
+        recommended_courses: [
+          { course_name: 'B.Tech CSE', duration: '4 years' },
+          { course_name: 'Trending AI Certificate Bootcamp', duration: '6 weeks' }
+        ]
+      }
+      const auditResult = {
+        college_reviews: [
+          { name: 'Verified Good Fit College', decision: 'APPROVE', issues_found: [] },
+          { name: 'Unverified Overpriced College', decision: 'REJECT', issues_found: ['Total cost exceeds budget without aid'] }
+        ],
+        course_reviews: [
+          { course_name: 'B.Tech CSE', decision: 'APPROVE', issues_found: [] },
+          { course_name: 'Trending AI Certificate Bootcamp', decision: 'REJECT', issues_found: ['Certificate confused with degree'] }
+        ],
+        audit_summary: 'Filtered 1 unaffordable college and 1 buzzword certificate.'
+      }
+
+      mockFetch
+        .mockResolvedValueOnce({
+          ok: true,
+          json: async () => ({ candidates: [{ content: { parts: [{ text: JSON.stringify(draftReport) }] } }] })
+        })
+        .mockResolvedValueOnce({
+          ok: true,
+          json: async () => ({ candidates: [{ content: { parts: [{ text: JSON.stringify(auditResult) }] } }] })
+        })
+
+      const res = await request(app)
+        .post('/api/generate-report')
+        .set('Authorization', testAuthHeader())
+        .send({
+          phase1: { q1: 'PCM', q2: 'Coding', q3: 'Software', q4: '82%', q5: 'JEE 85%' },
+          phase2: { q1: 'Prefer Pune under 4L/yr' }
+        })
+
+      expect(res.status).toBe(200)
+      expect(res.body.colleges).toHaveLength(1)
+      expect(res.body.colleges[0].name).toBe('Verified Good Fit College')
+      expect(res.body.recommended_courses).toHaveLength(1)
+      expect(res.body.recommended_courses[0].course_name).toBe('B.Tech CSE')
+      expect(res.body.adversarial_audit.rejected_colleges).toBe(1)
+      expect(res.body.adversarial_audit.rejected_courses).toBe(1)
+      expect(res.body.methodology_and_limitations.unsuitable_options).toHaveLength(2)
     })
   })
 })

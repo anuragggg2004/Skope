@@ -2,13 +2,23 @@ import { useState, useEffect, useCallback, useRef } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { io } from 'socket.io-client'
 
-// ─── Palette & tokens ──────────────────────────────
+// ─── Palette & tokens (Abyssal Dark Emerald + VitalHealth Sidebar Architecture) ──
 const C = {
-  bg: '#050508', surface: '#0f1320', card: '#141926', card2: '#1a2035',
-  blue: '#4f8ef7', purple: '#8b5cf6', green: '#22d3a0', yellow: '#fbbf24',
-  red: '#f87171', pink: '#f472b6', white: '#f0f4ff',
-  muted: 'rgba(240,244,255,0.45)', border: 'rgba(255,255,255,0.07)',
-  indigo: '#4f8ef7'
+  bg: '#050b18',
+  surface: '#0a162c',
+  card: '#0c1a33',
+  card2: '#12274a',
+  blue: '#38bdf8',
+  purple: '#a78bfa',
+  green: '#2563eb',
+  emeraldLight: '#60a5fa',
+  yellow: '#fbbf24',
+  red: '#f87171',
+  pink: '#fb923c',
+  white: '#f8fafc',
+  muted: '#94a3b8',
+  border: 'rgba(255,255,255,0.10)',
+  indigo: '#2563eb'
 }
 
 // ─── Helpers ───────────────────────────────────────
@@ -17,31 +27,64 @@ function getAdmin() {
   try { return JSON.parse(sessionStorage.getItem('skope_admin_user') || '{}') } catch { return {} }
 }
 function authHeaders() { return { 'Content-Type': 'application/json', Authorization: `Bearer ${getToken()}` } }
-function fmt(n) { return n == null ? '—' : Number(n).toLocaleString() }
+function fmt(n) { return n == null ? 'N/A' : Number(n).toLocaleString('en-IN') }
 function fmtDate(d) {
-  if (!d) return '—'
+  if (!d) return 'N/A'
   return new Date(d).toLocaleString('en-IN', { dateStyle: 'medium', timeStyle: 'short' })
 }
 
 // ─── Reusable UI atoms ─────────────────────────────
 const Card = ({ children, style = {}, glass = false }) => (
   <div style={{
-    background: glass ? 'rgba(15,19,32,0.7)' : C.card,
-    border: `1px solid ${C.border}`, borderRadius: 14,
-    padding: 20, backdropFilter: glass ? 'blur(12px)' : undefined, ...style
+    background: glass ? 'rgba(7, 21, 29, 0.78)' : C.card,
+    border: `1px solid ${C.border}`,
+    borderRadius: 20,
+    padding: 20,
+    backdropFilter: glass ? 'blur(16px)' : undefined,
+    ...style
   }}>
     {children}
   </div>
 )
 
-const MetricCard = ({ label, value, sub, color = C.blue, icon }) => (
-  <Card style={{ position: 'relative', overflow: 'hidden' }}>
-    <div style={{ position: 'absolute', top: 0, right: 0, width: 80, height: 80, background: `radial-gradient(circle, ${color}18, transparent)`, borderRadius: '0 14px 0 80px' }} />
-    <div style={{ fontSize: 24, marginBottom: 6 }}>{icon}</div>
-    <div style={{ fontSize: 28, fontWeight: 800, color, fontVariantNumeric: 'tabular-nums', letterSpacing: '-1px' }}>{fmt(value)}</div>
-    <div style={{ fontSize: 13, color: C.muted, marginTop: 4 }}>{label}</div>
-    {sub && <div style={{ fontSize: 11, color: 'rgba(240,244,255,0.3)', marginTop: 2 }}>{sub}</div>}
-  </Card>
+const MetricCard = ({ label, value, sub, color = C.green, icon, featured = false }) => (
+  <div style={{
+    position: 'relative',
+    overflow: 'hidden',
+    borderRadius: 20,
+    padding: 20,
+    background: featured
+      ? 'linear-gradient(135deg, #2563eb 0%, #1d4ed8 100%)'
+      : C.card,
+    border: featured ? '1px solid rgba(96, 165, 250, 0.65)' : `1px solid ${C.border}`,
+    boxShadow: featured ? '0 14px 36px rgba(37, 99, 235, 0.25)' : 'none'
+  }}>
+    <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: 12 }}>
+      <span style={{ fontSize: 12.5, fontWeight: 600, color: featured ? '#ffffff' : C.muted, textTransform: 'uppercase', letterSpacing: '0.06em' }}>
+        {label}
+      </span>
+      <span style={{
+        width: 32,
+        height: 32,
+        borderRadius: 10,
+        display: 'inline-flex',
+        alignItems: 'center',
+        justifyContent: 'center',
+        background: featured ? 'rgba(5, 11, 24, 0.16)' : 'rgba(255,255,255,0.05)',
+        fontSize: 15
+      }}>
+        {icon}
+      </span>
+    </div>
+    <div style={{ fontSize: 30, fontWeight: 800, color: featured ? '#ffffff' : color, fontVariantNumeric: 'tabular-nums', letterSpacing: '-0.03em' }}>
+      {typeof value === 'string' ? value : fmt(value)}
+    </div>
+    {sub && (
+      <div style={{ fontSize: 11.5, color: featured ? 'rgba(255, 255, 255, 0.85)' : C.muted, marginTop: 6, fontWeight: 500 }}>
+        {sub}
+      </div>
+    )}
+  </div>
 )
 
 const Badge = ({ label, color = C.blue }) => (
@@ -214,7 +257,7 @@ function DataTable({ columns, rows, onRowClick }) {
             >
               {columns.map(c => (
                 <td key={c.key} style={{ padding: '11px 14px', borderBottom: `1px solid ${C.border}`, color: C.white, maxWidth: 200, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
-                  {c.render ? c.render(row) : (row[c.key] ?? '—')}
+                  {c.render ? c.render(row) : (row[c.key] ?? 'N/A')}
                 </td>
               ))}
             </tr>
@@ -268,23 +311,21 @@ function OverviewSection() {
 
   return (
     <div>
-      <SectionHeader title="Overview" subtitle="Real-time platform metrics — refreshes every 60 seconds" />
+      <SectionHeader title="Overview" subtitle="Live Skope platform operations and AISHE student metrics" />
 
       {/* Panic mode warning */}
       {m.panicMode && (
-        <div style={{ background: `${C.red}15`, border: `1px solid ${C.red}44`, borderRadius: 10, padding: '12px 16px', marginBottom: 20, display: 'flex', alignItems: 'center', gap: 10, color: C.red, fontSize: 14, fontWeight: 600 }}>
-          🚨 PANIC MODE ACTIVE — AI calls are disabled system-wide. Go to Settings to re-enable.
+        <div style={{ background: `${C.red}15`, border: `1px solid ${C.red}44`, borderRadius: 12, padding: '12px 16px', marginBottom: 20, display: 'flex', alignItems: 'center', gap: 10, color: C.red, fontSize: 14, fontWeight: 600 }}>
+          PANIC MODE ACTIVE: AI calls are paused system-wide. Go to Settings to re-enable.
         </div>
       )}
 
-      {/* Metric cards */}
-      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(180px, 1fr))', gap: 16, marginBottom: 24 }}>
-        <MetricCard label="Total Signups" value={m.totalUsers} icon="👤" color={C.blue} />
-        <MetricCard label="Active Today" value={m.activeToday} icon="⚡" color={C.green} sub="Last 24 hours" />
-        <MetricCard label="Active This Week" value={m.activeWeek} icon="📅" color={C.yellow} />
-        <MetricCard label="Reports Generated" value={m.totalReports} icon="📊" color={C.purple} />
-        <MetricCard label="Reports This Week" value={m.reportsThisWeek} icon="📈" color={C.pink} />
-        <MetricCard label="Conversion Rate" value={m.totalUsers > 0 ? `${Math.round((m.totalReports / m.totalUsers) * 100)}%` : '—'} icon="🎯" color={C.indigo} sub="Signups → Reports" />
+      {/* Top 4 Featured KPI Row (VitalHealth-inspired visual anchor) */}
+      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(210px, 1fr))', gap: 16, marginBottom: 24 }}>
+        <MetricCard featured label="Reports Generated" value={m.totalReports} icon="📊" sub={`${fmt(m.reportsThisWeek)} this week`} />
+        <MetricCard label="Total Signups" value={m.totalUsers} icon="👥" color={C.white} sub={`${fmt(m.activeWeek)} active this week`} />
+        <MetricCard label="Active Today" value={m.activeToday} icon="⚡" color={C.emeraldLight} sub="Last 24 hours" />
+        <MetricCard label="Conversion Rate" value={m.totalUsers > 0 ? `${Math.round((m.totalReports / m.totalUsers) * 100)}%` : '0%'} icon="🎯" color={C.blue} sub="Signups to PathReport" />
       </div>
 
       <div style={{ display: 'grid', gridTemplateColumns: '1fr 280px', gap: 16, marginBottom: 16 }}>
@@ -387,9 +428,9 @@ function UsersSection() {
   }
 
   const columns = [
-    { key: 'displayName', label: 'Name', render: r => <span style={{ color: C.white, fontWeight: 600 }}>{r.displayName || '—'}</span> },
+    { key: 'displayName', label: 'Name', render: r => <span style={{ color: C.white, fontWeight: 600 }}>{r.displayName || 'N/A'}</span> },
     { key: 'email', label: 'Email' },
-    { key: 'stream', label: 'Stream', render: r => r.stream ? <Badge label={r.stream} color={C.blue} /> : '—' },
+    { key: 'stream', label: 'Stream', render: r => r.stream ? <Badge label={r.stream} color={C.blue} /> : 'N/A' },
     { key: 'city', label: 'City' },
     { key: 'status', label: 'Status', render: r => <StatusBadge status={r.status} /> },
     { key: 'lastActive', label: 'Last Active', render: r => fmtDate(r.lastActive) },
@@ -423,10 +464,10 @@ function UsersSection() {
       {selected && (
         <Modal title={`User: ${selected.displayName || selected.email}`} onClose={() => setSelected(null)} width={520}>
           {[
-            ['Email', selected.email], ['Stream', selected.stream || '—'], ['City', selected.city || '—'],
-            ['State', selected.state || '—'], ['Status', <StatusBadge status={selected.status} />],
+            ['Email', selected.email], ['Stream', selected.stream || 'N/A'], ['City', selected.city || 'N/A'],
+            ['State', selected.state || 'N/A'], ['Status', <StatusBadge status={selected.status} />],
             ['Signed Up', fmtDate(selected.signupDate)], ['Last Active', fmtDate(selected.lastActive)],
-            ['Provider', selected.provider || '—'], ['User ID', <code style={{ fontSize: 11, color: C.muted }}>{selected.userId}</code>]
+            ['Provider', selected.provider || 'N/A'], ['User ID', <code style={{ fontSize: 11, color: C.muted }}>{selected.userId}</code>]
           ].map(([k, v]) => (
             <div key={k} style={{ display: 'flex', justifyContent: 'space-between', padding: '8px 0', borderBottom: `1px solid ${C.border}`, fontSize: 13 }}>
               <span style={{ color: C.muted }}>{k}</span>
@@ -479,6 +520,28 @@ function ReportsSection() {
   const [fullReport, setFullReport] = useState(null)
   const [loadingDetail, setLoadingDetail] = useState(false)
   const [confirmDelete, setConfirmDelete] = useState(null)
+  const [upgradingBatch, setUpgradingBatch] = useState(false)
+  const [upgradeResult, setUpgradeResult] = useState('')
+
+  const runBatchUpgrade = async () => {
+    setUpgradingBatch(true)
+    setUpgradeResult('')
+    try {
+      const r = await fetch('/api/admin/upgrade-reports', {
+        method: 'POST',
+        headers: authHeaders(),
+        body: JSON.stringify({ limit: 5 })
+      })
+      const d = await r.json()
+      if (!r.ok) throw new Error(d.error || 'Batch upgrade failed')
+      setUpgradeResult(`Upgraded ${d.upgradedCount} reports. Remaining legacy reports: ${d.remainingLegacy}.`)
+      load()
+    } catch (e) {
+      setUpgradeResult(e.message)
+    } finally {
+      setUpgradingBatch(false)
+    }
+  }
 
   const load = useCallback(async () => {
     setLoading(true)
@@ -522,7 +585,20 @@ function ReportsSection() {
 
   return (
     <div>
-      <SectionHeader title={`Reports (${fmt(total)})`} subtitle="AI-generated PathReports saved to database" />
+      <SectionHeader
+        title={`Reports (${fmt(total)})`}
+        subtitle="AI-generated PathReports saved to database"
+        action={
+          <Btn color={C.green} onClick={runBatchUpgrade} disabled={upgradingBatch}>
+            {upgradingBatch ? 'Upgrading Batch...' : 'Upgrade Legacy Reports (Batch 5)'}
+          </Btn>
+        }
+      />
+      {upgradeResult && (
+        <div style={{ marginBottom: 14, padding: '10px 14px', borderRadius: 10, background: 'rgba(37, 99, 235,0.12)', border: '1px solid rgba(37, 99, 235,0.35)', color: C.emeraldLight, fontSize: 13 }}>
+          {upgradeResult}
+        </div>
+      )}
       <div style={{ display: 'flex', gap: 10, marginBottom: 16 }}>
         <Input value={search} onChange={e => setSearch(e.target.value)} placeholder="Search by email…" style={{ flex: 1 }} />
         <Btn onClick={load}>Refresh</Btn>
@@ -536,8 +612,8 @@ function ReportsSection() {
           {loadingDetail ? <Spinner /> : rd ? (
             <div>
               <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 12, marginBottom: 20 }}>
-                <div><div style={{ fontSize: 11, color: C.muted, marginBottom: 4 }}>ARCHETYPE</div><div style={{ color: C.purple, fontWeight: 700 }}>{rd.archetype || '—'}</div></div>
-                <div><div style={{ fontSize: 11, color: C.muted, marginBottom: 4 }}>STREAM</div><div style={{ color: C.white }}>{rd.stream || '—'}</div></div>
+                <div><div style={{ fontSize: 11, color: C.muted, marginBottom: 4 }}>ARCHETYPE</div><div style={{ color: C.purple, fontWeight: 700 }}>{rd.archetype || 'N/A'}</div></div>
+                <div><div style={{ fontSize: 11, color: C.muted, marginBottom: 4 }}>STREAM</div><div style={{ color: C.white }}>{rd.stream || 'N/A'}</div></div>
               </div>
               {rd.key_insight && <div style={{ background: `${C.indigo}15`, border: `1px solid ${C.indigo}33`, borderRadius: 10, padding: '12px 16px', marginBottom: 16, fontSize: 13, color: C.muted, fontStyle: 'italic' }}>💡 {rd.key_insight}</div>}
               {rd.careers && (
@@ -1064,7 +1140,7 @@ function AuditLogSection() {
         <Modal title={`Audit Detail — ${selected.action}`} onClose={() => setSelected(null)} width={540}>
           {[
             ['Admin', selected.adminEmail], ['Role', selected.adminRole], ['Action', <Badge label={selected.action} color={actionColor(selected.action)} />],
-            ['Resource', selected.resource], ['Resource ID', <code style={{ fontSize: 11, color: C.muted }}>{selected.resourceId || '—'}</code>],
+            ['Resource', selected.resource], ['Resource ID', <code style={{ fontSize: 11, color: C.muted }}>{selected.resourceId || 'N/A'}</code>],
             ['IP Address', selected.ipAddress], ['Time', fmtDate(selected.createdAt)]
           ].map(([k, v]) => (
             <div key={k} style={{ display: 'flex', justifyContent: 'space-between', padding: '8px 0', borderBottom: `1px solid ${C.border}`, fontSize: 13 }}>
@@ -1093,14 +1169,14 @@ function AuditLogSection() {
 // MAIN DASHBOARD SHELL
 // ═══════════════════════════════════════════════════
 const NAV = [
-  { id: 'overview',   icon: '🏠', label: 'Overview' },
-  { id: 'users',      icon: '👥', label: 'Users' },
-  { id: 'reports',    icon: '📊', label: 'Reports' },
-  { id: 'colleges',   icon: '🏫', label: 'Colleges' },
-  { id: 'analytics',  icon: '📈', label: 'Analytics' },
-  { id: 'feedback',   icon: '💬', label: 'Feedback' },
-  { id: 'settings',   icon: '⚙️', label: 'Settings' },
-  { id: 'auditlog',   icon: '🗒️', label: 'Audit Log' },
+  { id: 'overview',   icon: '🏠', label: 'Overview',   group: 'MAIN' },
+  { id: 'users',      icon: '👥', label: 'Users',      group: 'MAIN' },
+  { id: 'reports',    icon: '📊', label: 'Reports',    group: 'MAIN' },
+  { id: 'colleges',   icon: '🏫', label: 'Colleges',   group: 'MAIN' },
+  { id: 'analytics',  icon: '📈', label: 'Analytics',  group: 'MAIN' },
+  { id: 'feedback',   icon: '💬', label: 'Feedback',   group: 'OPERATIONS' },
+  { id: 'settings',   icon: '⚙️', label: 'Settings',   group: 'OPERATIONS' },
+  { id: 'auditlog',   icon: '🗒️', label: 'Audit Log',  group: 'OPERATIONS' },
 ]
 
 const SECTIONS = {
@@ -1248,22 +1324,31 @@ export default function AdminDashboardPage() {
           </div>
         )}
 
-        {/* Nav items */}
-        <nav style={{ flex: 1, padding: '10px 8px', overflowY: 'auto' }}>
-          {NAV.map(item => (
-            <button key={item.id} onClick={() => setActive(item.id)}
-              style={{
-                display: 'flex', alignItems: 'center', gap: 12, width: '100%',
-                padding: '10px 12px', borderRadius: 10, border: 'none', cursor: 'pointer',
-                background: active === item.id ? `${C.indigo}22` : 'transparent',
-                borderLeft: active === item.id ? `3px solid ${C.indigo}` : '3px solid transparent',
-                color: active === item.id ? C.white : C.muted,
-                fontSize: 14, fontFamily: 'inherit', textAlign: 'left', transition: 'all 0.15s',
-                whiteSpace: 'nowrap', marginBottom: 2
-              }}>
-              <span style={{ fontSize: 18, flexShrink: 0 }}>{item.icon}</span>
-              {sidebarOpen && item.label}
-            </button>
+        {/* Grouped Nav items */}
+        <nav style={{ flex: 1, padding: '12px 10px', overflowY: 'auto' }}>
+          {['MAIN', 'OPERATIONS'].map((groupName) => (
+            <div key={groupName} style={{ marginBottom: 14 }}>
+              {sidebarOpen && (
+                <div style={{ padding: '4px 12px 6px', fontSize: 10, fontWeight: 700, letterSpacing: '0.12em', color: 'rgba(148,163,184,0.6)' }}>
+                  {groupName}
+                </div>
+              )}
+              {NAV.filter((item) => item.group === groupName).map((item) => (
+                <button key={item.id} onClick={() => setActive(item.id)}
+                  style={{
+                    display: 'flex', alignItems: 'center', gap: 12, width: '100%',
+                    padding: '10px 12px', borderRadius: 12, border: 'none', cursor: 'pointer',
+                    background: active === item.id ? 'linear-gradient(90deg, rgba(37, 99, 235,0.22), rgba(37, 99, 235,0.06))' : 'transparent',
+                    borderLeft: active === item.id ? `3px solid ${C.green}` : '3px solid transparent',
+                    color: active === item.id ? C.white : C.muted,
+                    fontSize: 13.5, fontWeight: active === item.id ? 600 : 500, fontFamily: 'inherit', textAlign: 'left', transition: 'all 0.15s',
+                    whiteSpace: 'nowrap', marginBottom: 3
+                  }}>
+                  <span style={{ fontSize: 17, flexShrink: 0 }}>{item.icon}</span>
+                  {sidebarOpen && item.label}
+                </button>
+              ))}
+            </div>
           ))}
         </nav>
 
@@ -1291,11 +1376,13 @@ export default function AdminDashboardPage() {
             <span style={{ margin: '0 8px', opacity: 0.4 }}>/</span>
             <span style={{ color: C.white, fontWeight: 600 }}>{NAV.find(n => n.id === active)?.label}</span>
           </div>
-          <div style={{ display: 'flex', alignItems: 'center', gap: 16 }}>
+          <div style={{ display: 'flex', alignItems: 'center', gap: 14 }}>
             <div style={{ width: 8, height: 8, borderRadius: '50%', background: C.green, boxShadow: `0 0 8px ${C.green}` }} />
             <span style={{ fontSize: 12, color: C.muted }}>System Online</span>
             <div style={{ width: 1, height: 16, background: C.border }} />
-            <span style={{ fontSize: 12, color: C.muted }}>{new Date().toLocaleDateString('en-IN')}</span>
+            <div style={{ width: 32, height: 32, borderRadius: '50%', background: '#050b18', border: `1px solid ${C.green}`, color: C.emeraldLight, display: 'flex', alignItems: 'center', justifyContent: 'center', fontSize: 11, fontWeight: 700, fontFamily: 'monospace' }}>
+              AT
+            </div>
           </div>
         </div>
 

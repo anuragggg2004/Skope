@@ -18,9 +18,9 @@ const getJwtSecret = () => {
   return secret
 }
 
-// Sign a user token (called after successful login/signup)
-export function signUserToken(payload) {
-  return jwt.sign(payload, getJwtSecret(), { expiresIn: '7d' })
+// Sign a user token (called after successful login/signup/guest)
+export function signUserToken(payload, options = { expiresIn: '7d' }) {
+  return jwt.sign(payload, getJwtSecret(), options)
 }
 
 // Express middleware — verifies Bearer token on protected routes

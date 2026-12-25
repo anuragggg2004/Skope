@@ -2,7 +2,7 @@ import { useState } from 'react'
 import { useNavigate } from 'react-router-dom'
 
 export default function AdminLoginPage() {
-  const [email, setEmail] = useState('atiwary253@gmail.com')
+  const [email, setEmail] = useState('')
   const [password, setPassword] = useState('')
   const [error, setError] = useState('')
   const [loading, setLoading] = useState(false)
@@ -78,6 +78,7 @@ export default function AdminLoginPage() {
                 type="email"
                 value={email}
                 onChange={e => setEmail(e.target.value)}
+                placeholder="admin@example.com"
                 required
                 style={{
                   width: '100%', padding: '12px 16px', background: 'rgba(255,255,255,0.04)',
