@@ -25,10 +25,11 @@ const ReportSchema = new mongoose.Schema({
   }
 })
 
-// Auto-update updatedAt field on save
-ReportSchema.pre('save', function (next) {
+// Auto-update updatedAt field on save (Mongoose 9 async hook)
+ReportSchema.pre('save', async function () {
   this.updatedAt = Date.now()
-  next()
 })
+
+ReportSchema.index({ createdAt: -1 })
 
 export default mongoose.model('Report', ReportSchema)

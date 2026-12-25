@@ -2,6 +2,9 @@ import { describe, it, expect, vi, beforeEach } from 'vitest'
 import request from 'supertest'
 import app from '../server.js'
 import mongoose from 'mongoose'
+import bcrypt from 'bcryptjs'
+import argon2 from 'argon2'
+import User from '../models/User.js'
 import { signUserToken } from '../server/jwtAuth.js'
 
 // Mock database connection on mongoose
@@ -350,6 +353,68 @@ describe('Skope Server Audit & Hardening Tests', () => {
 
       expect(res.status).toBe(200)
       expect(res.body.reply).toBe('**CSJMU Kanpur** fits under your ₹1.2L total budget.')
+    })
+  })
+
+  describe('Production-Readiness Hardening (Stage 1-3)', () => {
+    it('should expose /health and /ready with X-Request-Id and p95 latency', async () => {
+      const health = await request(app).get('/health')
+      expect(health.status).toBe(200)
+      expect(health.body.status).toBe('ok')
+      expect(health.headers['x-request-id']).toBeTruthy()
+
+      const ready = await request(app).get('/ready')
+      expect(ready.status).toBe(200)
+      expect(ready.body.ragLoaded).toBe(true)
+      expect(typeof ready.body.apiLatencyP95Ms).toBe('number')
+    })
+
+    it('should block untrusted wildcard *.onrender.com and *.ngrok-free.dev origins', async () => {
+      const evilRender = await request(app)
+        .get('/api/directory/meta')
+        .set('Origin', 'https://attacker.onrender.com')
+      expect(evilRender.status).toBe(500)
+
+      const evilNgrok = await request(app)
+        .get('/api/directory/meta')
+        .set('Origin', 'https://evil.ngrok-free.dev')
+      expect(evilNgrok.status).toBe(500)
+    })
+
+    it('should set HttpOnly cookie on guest login and accept cookie auth', async () => {
+      const guestRes = await request(app).post('/api/auth/guest')
+      expect(guestRes.status).toBe(200)
+      const setCookie = guestRes.headers['set-cookie'] || []
+      expect(setCookie.some((c) => c.includes('skope_session=') && c.includes('HttpOnly'))).toBe(true)
+
+      const cookiePair = setCookie[0].split(';')[0]
+      const aiRes = await request(app)
+        .post('/api/conversation-start')
+        .set('Cookie', cookiePair)
+      expect(aiRes.status).toBe(200)
+    })
+
+    it('should verify both Argon2id hashes and legacy bcrypt hashes with rehash flag', async () => {
+      const argonHash = await argon2.hash('StrongPass123!', { type: argon2.argon2id })
+      const argonUser = new User({ userId: 'u-argon', email: 'a@example.com', passwordHash: argonHash })
+      expect(await argonUser.comparePassword('StrongPass123!')).toBe(true)
+      expect(await argonUser.comparePassword('WrongPass!')).toBe(false)
+      expect(argonUser.needsPasswordRehash()).toBe(false)
+
+      const bcryptHash = await bcrypt.hash('LegacyPass123!', 10)
+      const legacyUser = new User({ userId: 'u-legacy', email: 'b@example.com', passwordHash: bcryptHash })
+      expect(await legacyUser.comparePassword('LegacyPass123!')).toBe(true)
+      expect(legacyUser.needsPasswordRehash()).toBe(true)
+    })
+
+    it('should cache repeated /api/directory/colleges queries', async () => {
+      const first = await request(app).get('/api/directory/colleges?state=Delhi&q=Technological&limit=5')
+      expect(first.status).toBe(200)
+      expect(first.headers['x-cache']).toBe('MISS')
+
+      const second = await request(app).get('/api/directory/colleges?state=Delhi&q=Technological&limit=5')
+      expect(second.status).toBe(200)
+      expect(second.headers['x-cache']).toBe('HIT')
     })
   })
 })

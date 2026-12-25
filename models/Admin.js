@@ -1,5 +1,13 @@
 import mongoose from 'mongoose'
 import bcrypt from 'bcryptjs'
+import argon2 from 'argon2'
+
+const ARGON2_OPTS = {
+  type: argon2.argon2id,
+  memoryCost: 19456,
+  timeCost: 2,
+  parallelism: 1
+}
 
 const AdminSchema = new mongoose.Schema({
   email: {
@@ -32,15 +40,27 @@ const AdminSchema = new mongoose.Schema({
   }
 }, { timestamps: true })
 
-// Hash password before save (async pre-hook, no next() needed)
+// Hash password using Argon2id before save
 AdminSchema.pre('save', async function () {
-  if (!this.isModified('password')) return
-  this.password = await bcrypt.hash(this.password, 12)
+  if (!this.isModified('password') || !this.password) return
+  if (this.password.startsWith('$argon2id$') || this.password.startsWith('$2')) return
+  this.password = await argon2.hash(this.password, ARGON2_OPTS)
 })
 
-// Compare password helper
-AdminSchema.methods.comparePassword = function (plaintext) {
-  return bcrypt.compare(plaintext, this.password)
+// Compare password against Argon2id or legacy bcrypt hash
+AdminSchema.methods.comparePassword = async function (plaintext) {
+  if (!this.password || !plaintext) return false
+  if (this.password.startsWith('$argon2')) {
+    return argon2.verify(this.password, plaintext)
+  }
+  if (this.password.startsWith('$2')) {
+    return bcrypt.compare(plaintext, this.password)
+  }
+  return false
+}
+
+AdminSchema.methods.needsPasswordRehash = function () {
+  return Boolean(this.password && !this.password.startsWith('$argon2id$'))
 }
 
 export default mongoose.model('Admin', AdminSchema)

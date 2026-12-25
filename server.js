@@ -37,13 +37,28 @@ import College from './models/College.js'
 import User from './models/User.js'
 import PasswordResetToken from './models/PasswordResetToken.js'
 import fs from 'fs'
+import crypto from 'crypto'
+import cookieParser from 'cookie-parser'
 import helmet from 'helmet'
 import rateLimit from 'express-rate-limit'
 import mongoSanitize from 'express-mongo-sanitize'
 import compression from 'compression'
 import { z } from 'zod'
-import { authenticateUser, signUserToken } from './server/jwtAuth.js'
-import { authenticateAdmin, requireRole, signAdminToken, logAudit } from './server/adminAuth.js'
+import {
+  authenticateUser,
+  signUserToken,
+  USER_COOKIE_NAME,
+  getUserCookieOptions
+} from './server/jwtAuth.js'
+import {
+  authenticateAdmin,
+  requireRole,
+  signAdminToken,
+  logAudit,
+  ADMIN_COOKIE_NAME,
+  getAdminCookieOptions,
+  getAdminSecret
+} from './server/adminAuth.js'
 import { sendPasswordResetEmail } from './server/emailService.js'
 
 
@@ -94,6 +109,10 @@ const aishePath = path.join(process.cwd(), 'node_modules', 'aishe-institutions-l
 let aisheInstitutions = []
 let aisheStates = []
 const aisheDistrictsByState = {}
+const aisheByState = new Map()
+const directoryQueryCache = new Map()
+const DIR_CACHE_MAX = 120
+const DIR_CACHE_TTL_MS = 5 * 60 * 1000
 
 try {
   if (fs.existsSync(aishePath)) {
@@ -141,6 +160,11 @@ try {
     aisheStates = [...stateSet].sort((a, b) => a.localeCompare(b))
     for (const [st, dSet] of districtMap.entries()) {
       aisheDistrictsByState[st] = [...dSet].sort((a, b) => a.localeCompare(b))
+    }
+    for (const inst of aisheInstitutions) {
+      if (!inst.state) continue
+      if (!aisheByState.has(inst.state)) aisheByState.set(inst.state, [])
+      aisheByState.get(inst.state).push(inst)
     }
     console.log(`[RAG] Indexed ${aisheInstitutions.length} AISHE institutions across ${aisheStates.length} States/UTs.`)
   }
@@ -399,56 +423,119 @@ const app = express()
 // Trust reverse proxy (needed for express-rate-limit on Render/proxies)
 app.set('trust proxy', 1)
 
-// 1. Enable secure HTTP headers with Helmet
+// 1. Enable secure HTTP headers with tightened Helmet CSP
 app.use(helmet({
   contentSecurityPolicy: {
     directives: {
       defaultSrc: ["'self'"],
-      scriptSrc: ["'self'", "'unsafe-inline'", "https://cdnjs.cloudflare.com", "https://www.google.com", "https://www.gstatic.com", "https://apis.google.com", "https://accounts.google.com"],
-      styleSrc: ["'self'", "'unsafe-inline'", "https://fonts.googleapis.com", "https://api.fontshare.com", "https://www.gstatic.com"],
-      imgSrc: ["'self'", "data:", "https://hoirqrkdgbmvpwutwuwj-all.supabase.co", "https://capsule-render.vercel.app", "https://readme-typing-svg.herokuapp.com", "https://img.shields.io"],
-      connectSrc: ["'self'", "https://generativelanguage.googleapis.com", "https://openrouter.ai", "https://*.googleapis.com", "https://www.googleapis.com", "https://accounts.google.com"],
+      scriptSrc: ["'self'", "'unsafe-inline'"],
+      styleSrc: ["'self'", "'unsafe-inline'", "https://fonts.googleapis.com", "https://api.fontshare.com"],
+      imgSrc: ["'self'", "data:", "blob:"],
+      connectSrc: ["'self'", "https://generativelanguage.googleapis.com", "https://openrouter.ai", "ws:", "wss:"],
       fontSrc: ["'self'", "https://fonts.gstatic.com", "https://api.fontshare.com", "https://cdn.fontshare.com"],
-      frameSrc: ["'self'", "https://www.google.com", "https://recaptcha.google.com", "https://accounts.google.com"],
+      frameSrc: ["'self'"],
       objectSrc: ["'none'"],
+      baseUri: ["'self'"],
+      formAction: ["'self'"],
       upgradeInsecureRequests: [],
     },
   },
   crossOriginEmbedderPolicy: false,
 }))
 
-// 2. Enable response compression (gzip)
+// 2. Enable response compression (gzip) & cookie parsing
 app.use(compression())
+app.use(cookieParser())
+
+// 2b. Structured request logger + X-Request-Id + rolling p95 latency tracker
+const latencySamples = []
+const MAX_LATENCY_SAMPLES = 500
+function computeP95(samples) {
+  if (!samples.length) return 0
+  const sorted = [...samples].sort((a, b) => a - b)
+  const idx = Math.min(sorted.length - 1, Math.floor(sorted.length * 0.95))
+  return Math.round(sorted[idx])
+}
+
+app.use((req, res, next) => {
+  const reqId = req.headers['x-request-id'] || crypto.randomUUID()
+  res.setHeader('X-Request-Id', reqId)
+  req.requestId = reqId
+  const startedAt = Date.now()
+  res.on('finish', () => {
+    const durationMs = Date.now() - startedAt
+    if (req.path.startsWith('/api/')) {
+      latencySamples.push(durationMs)
+      if (latencySamples.length > MAX_LATENCY_SAMPLES) latencySamples.shift()
+      if (process.env.NODE_ENV !== 'test') {
+        console.log(JSON.stringify({
+          level: res.statusCode >= 500 ? 'error' : res.statusCode >= 400 ? 'warn' : 'info',
+          requestId: reqId,
+          method: req.method,
+          path: req.path,
+          status: res.statusCode,
+          durationMs
+        }))
+      }
+    }
+  })
+  next()
+})
 
 // 3. Prevent NoSQL query injection attacks
 app.use(mongoSanitize())
 
-// 4. Hardened CORS policy
+// 4. Hardened explicit CORS allowlist (no wildcard *.onrender.com / *.ngrok-free.dev)
+const extraAllowedOrigins = (process.env.ALLOWED_ORIGINS || '')
+  .split(',')
+  .map((o) => o.trim())
+  .filter(Boolean)
+
 const allowedOrigins = [
   'http://localhost:5173',
   'http://localhost:3000',
+  'https://anuraggg.tech',
+  'https://www.anuraggg.tech',
+  ...(process.env.APP_URL ? [process.env.APP_URL.replace(/\/$/, '')] : []),
+  ...extraAllowedOrigins
 ]
+
+function isOriginAllowed(origin) {
+  if (!origin) return true
+  try {
+    const normalized = origin.replace(/\/$/, '')
+    if (allowedOrigins.includes(normalized)) return true
+    const url = new URL(origin)
+    if (process.env.NODE_ENV !== 'production' && (url.hostname === 'localhost' || url.hostname === '127.0.0.1')) {
+      return true
+    }
+    return false
+  } catch {
+    return false
+  }
+}
+
 app.use(cors({
   origin: function (origin, callback) {
-    if (!origin) return callback(null, true)
-    try {
-      const url = new URL(origin)
-      const hostname = url.hostname
-      const isAllowed = 
-        allowedOrigins.includes(origin) ||
-        hostname === 'localhost' ||
-        hostname === '127.0.0.1' ||
-        hostname.endsWith('.ngrok-free.dev') ||
-        hostname.endsWith('anuraggg.tech') ||
-        hostname.endsWith('onrender.com')
-      if (isAllowed) {
-        return callback(null, true)
-      }
-    } catch {}
+    if (isOriginAllowed(origin)) return callback(null, true)
     return callback(new Error('CORS policy does not allow access from this origin'), false)
   },
   credentials: true
 }))
+
+// 4b. Lightweight CSRF origin guard for state-changing API requests using cookies
+app.use('/api/', (req, res, next) => {
+  if (['GET', 'HEAD', 'OPTIONS'].includes(req.method)) return next()
+  const hasCookieAuth = Boolean(req.cookies?.[USER_COOKIE_NAME] || req.cookies?.[ADMIN_COOKIE_NAME])
+  const hasBearerAuth = Boolean(req.headers.authorization?.startsWith('Bearer '))
+  if (hasCookieAuth && !hasBearerAuth) {
+    const origin = req.headers.origin
+    if (origin && !isOriginAllowed(origin)) {
+      return res.status(403).json({ error: 'CSRF check failed: disallowed origin.' })
+    }
+  }
+  next()
+})
 
 // 5. Parse request payloads with size limits (512kb supports full 15-college PathReports)
 app.use(express.json({ limit: '512kb' }))
@@ -625,10 +712,17 @@ const PORT = process.env.PORT || 3000
 const GEMINI_API_KEY = process.env.GEMINI_API_KEY
 const MODELS = ['gemini-3-flash-preview', 'gemini-flash-lite-latest', 'gemini-flash-latest', 'gemma-4-31b-it', 'gemma-4-26b-a4b-it', 'gemini-2.5-flash']
 
-// Helper: fetch with retry on 429/503 (respects rate limits, fails fast to fallback)
-async function fetchWithRetry(url, options, retries = 2) {
+// Helper: fetch with AbortController timeout + retry on 429/503
+async function fetchWithRetry(url, options, retries = 2, timeoutMs = 35000) {
   for (let i = 0; i < retries; i++) {
-    const response = await fetch(url, options)
+    const controller = new AbortController()
+    const timer = setTimeout(() => controller.abort(), timeoutMs)
+    let response
+    try {
+      response = await fetch(url, { ...options, signal: controller.signal })
+    } finally {
+      clearTimeout(timer)
+    }
     if ((response.status === 429 || response.status === 503) && i < retries - 1) {
       // Fail fast for user experience: max 5 seconds wait
       let waitMs = 2000 
@@ -658,7 +752,8 @@ async function fetchWithRetry(url, options, retries = 2) {
 // Centralized runner that tries models in order if rate limited, quota over, or token limit exceeded
 async function callAIBase(payload) {
   let lastError = null
-  for (const model of MODELS) {
+  if (!isCircuitOpen('gemini')) {
+    for (const model of MODELS) {
     const url = `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent`
     console.log(`[AI] Attempting generation with model: ${model}`)
     try {
@@ -718,17 +813,20 @@ async function callAIBase(payload) {
       }
 
       console.log(`[AI] Successful response from model: ${model}`)
+      resetCircuit('gemini')
       return text
     } catch (err) {
       console.error(`[AI] Fetch / network error on model ${model}:`, err.message)
       lastError = err
       // Try next model
     }
+    }
+    if (lastError) recordCircuitFailure('gemini')
   }
 
   // OpenRouter Fallback Integration
   const OPENROUTER_API_KEY = process.env.OPENROUTER_API_KEY
-  if (OPENROUTER_API_KEY) {
+  if (OPENROUTER_API_KEY && !isCircuitOpen('openrouter')) {
     console.log(`[AI] All Gemini models failed or rate-limited. Activating OpenRouter fallback...`)
     try {
       // 1. Extract system instruction and messages from Gemini payload
@@ -1908,7 +2006,52 @@ app.get('/api/get-report/:userId', authenticateUser, async (req, res, next) => {
 // =============================================
 // PUBLIC NATIONAL AISHE & INDIAN COURSE DIRECTORY ROUTES
 // =============================================
+// Lightweight circuit breaker for external AI providers (avoids retry storms)
+const aiCircuitBreaker = {
+  openrouter: { failures: 0, openUntil: 0 },
+  gemini: { failures: 0, openUntil: 0 }
+}
+function isCircuitOpen(name) {
+  if (process.env.NODE_ENV === 'test') return false
+  return Date.now() < (aiCircuitBreaker[name]?.openUntil || 0)
+}
+function recordCircuitFailure(name, openMs = 60000, threshold = 3) {
+  const c = aiCircuitBreaker[name]
+  if (!c) return
+  c.failures += 1
+  if (c.failures >= threshold) {
+    c.openUntil = Date.now() + openMs
+  }
+}
+function resetCircuit(name) {
+  const c = aiCircuitBreaker[name]
+  if (!c) return
+  c.failures = 0
+  c.openUntil = 0
+}
+
+// =============================================
+// HEALTH, READINESS & METRICS ENDPOINTS
+// =============================================
+app.get('/health', (req, res) => {
+  res.json({ status: 'ok', uptimeSeconds: Math.round(process.uptime()) })
+})
+
+app.get('/ready', (req, res) => {
+  const dbReady = mongoose.connection.readyState === 1
+  const ragReady = aisheInstitutions.length > 0 && Boolean(knowledgeBase?.colleges?.length)
+  res.status(dbReady || process.env.NODE_ENV === 'test' ? 200 : 503).json({
+    status: dbReady ? 'ready' : 'degraded',
+    dbConnected: dbReady,
+    ragLoaded: ragReady,
+    aisheCount: aisheInstitutions.length,
+    curatedColleges: knowledgeBase?.colleges?.length || 0,
+    apiLatencyP95Ms: computeP95(latencySamples)
+  })
+})
+
 app.get('/api/directory/meta', (req, res) => {
+  res.setHeader('Cache-Control', 'public, max-age=300')
   const streams = [...new Set(indianCoursesCatalog.map((c) => c.stream))]
   res.json({
     success: true,
@@ -1931,11 +2074,20 @@ app.get('/api/directory/colleges', (req, res) => {
   const page = Math.max(1, Number(req.query.page) || 1)
   const limit = Math.min(60, Math.max(1, Number(req.query.limit) || 30))
 
+  const cacheKey = `${q}|${stateFilter}|${districtFilter}|${kindFilter}|${localityFilter}|${curatedOnly}|${page}|${limit}`
+  const cached = directoryQueryCache.get(cacheKey)
+  if (cached && Date.now() - cached.at < DIR_CACHE_TTL_MS) {
+    res.setHeader('X-Cache', 'HIT')
+    return res.json(cached.payload)
+  }
+
   const tokens = q ? q.split(' ').filter(Boolean) : []
   const matches = []
+  const sourceList = stateFilter && stateFilter !== 'all'
+    ? (aisheByState.get(stateFilter) || [])
+    : aisheInstitutions
 
-  for (const inst of aisheInstitutions) {
-    if (stateFilter && stateFilter !== 'all' && inst.state !== stateFilter) continue
+  for (const inst of sourceList) {
     if (districtFilter && districtFilter !== 'all' && inst.district !== districtFilter) continue
     if (kindFilter && kindFilter !== 'all' && inst.kind !== kindFilter) continue
     if (localityFilter === 'metro' && inst.localityTier !== 'Metro Hub') continue
@@ -1983,13 +2135,20 @@ app.get('/api/directory/colleges', (req, res) => {
       : null
   }))
 
-  res.json({
+  const payload = {
     success: true,
     total,
     page,
     totalPages: Math.max(1, Math.ceil(total / limit)),
     colleges: items
-  })
+  }
+  if (directoryQueryCache.size >= DIR_CACHE_MAX) {
+    const oldestKey = directoryQueryCache.keys().next().value
+    if (oldestKey !== undefined) directoryQueryCache.delete(oldestKey)
+  }
+  directoryQueryCache.set(cacheKey, { at: Date.now(), payload })
+  res.setHeader('X-Cache', 'MISS')
+  res.json(payload)
 })
 
 app.get('/api/directory/courses', (req, res) => {
@@ -2108,8 +2267,15 @@ app.post('/api/auth/guest', authLimiter, requireAiAvailable, async (req, res, ne
       isAnonymous: true
     }
     const token = signUserToken(guestUser, { expiresIn: '2h' })
+    res.cookie(USER_COOKIE_NAME, token, getUserCookieOptions(2 * 60 * 60 * 1000))
     res.json({ success: true, token, user: guestUser })
   } catch (err) { next(err) }
+})
+
+// POST /api/auth/logout — Clear HttpOnly session cookie
+app.post('/api/auth/logout', (req, res) => {
+  res.clearCookie(USER_COOKIE_NAME, { path: '/' })
+  res.json({ success: true })
 })
 
 // POST /api/auth/signup — Create new account
@@ -2149,6 +2315,7 @@ app.post('/api/auth/signup', authLimiter, requireNotPanicMode, async (req, res, 
     await user.save()
 
     const token = signUserToken({ uid, email: normalEmail, displayName: user.displayName })
+    res.cookie(USER_COOKIE_NAME, token, getUserCookieOptions())
 
     console.log(`[Auth] New user signed up: ${normalEmail}`)
     res.status(201).json({
@@ -2179,11 +2346,15 @@ app.post('/api/auth/login', authLimiter, async (req, res, next) => {
     const valid = await user.comparePassword(password)
     if (!valid) return res.status(401).json({ error: 'Incorrect password. Please try again.' })
 
-    // Update last active timestamp
+    // Transparently upgrade legacy bcrypt password hashes to Argon2id on login
+    if (typeof user.needsPasswordRehash === 'function' && user.needsPasswordRehash()) {
+      user.passwordHash = password
+    }
     user.lastActive = new Date()
     await user.save()
 
     const token = signUserToken({ uid: user.userId, email: normalEmail, displayName: user.displayName })
+    res.cookie(USER_COOKIE_NAME, token, getUserCookieOptions())
 
     console.log(`[Auth] User logged in: ${normalEmail}`)
     res.json({
@@ -2318,12 +2489,22 @@ app.post('/api/admin/login', adminAuthLimiter, async (req, res, next) => {
     const valid = await admin.comparePassword(password)
     if (!valid) return res.status(401).json({ error: 'Invalid credentials' })
 
+    if (typeof admin.needsPasswordRehash === 'function' && admin.needsPasswordRehash()) {
+      admin.password = password
+    }
     admin.lastLogin = new Date()
     await admin.save()
 
     const token = signAdminToken({ email: admin.email, role: admin.role, displayName: admin.displayName })
+    res.cookie(ADMIN_COOKIE_NAME, token, getAdminCookieOptions())
     res.json({ success: true, token, admin: { email: admin.email, role: admin.role, displayName: admin.displayName } })
   } catch (err) { next(err) }
+})
+
+// POST /api/admin/logout
+app.post('/api/admin/logout', (req, res) => {
+  res.clearCookie(ADMIN_COOKIE_NAME, { path: '/' })
+  res.json({ success: true })
 })
 
 // Escape user-supplied search terms before constructing MongoDB RegExp queries
@@ -2593,10 +2774,23 @@ app.get('/api/admin/colleges', authenticateAdmin, requireRole('content'), async 
   } catch (err) { next(err) }
 })
 
+const ALLOWED_COLLEGE_FIELDS = [
+  'name', 'state', 'city', 'type', 'websiteUrl', 'courses', 'cutoffRank',
+  'avgPlacementPct', 'avgSalaryLPA', 'reviewScore', 'keyStrengths',
+  'hiddenGemNote', 'status', 'whyRecommended'
+]
+function pickCollegeFields(body = {}) {
+  const clean = {}
+  for (const field of ALLOWED_COLLEGE_FIELDS) {
+    if (body[field] !== undefined) clean[field] = body[field]
+  }
+  return clean
+}
+
 // POST /api/admin/colleges
 app.post('/api/admin/colleges', authenticateAdmin, requireRole('content'), async (req, res, next) => {
   try {
-    const college = await College.create(req.body)
+    const college = await College.create(pickCollegeFields(req.body))
     await logAudit({ req, action: 'CREATE_COLLEGE', resource: 'college', resourceId: college._id, after: { name: college.name } })
     res.status(201).json({ success: true, college })
   } catch (err) { next(err) }
@@ -2607,7 +2801,7 @@ app.put('/api/admin/colleges/:id', authenticateAdmin, requireRole('content'), as
   try {
     const old = await College.findById(req.params.id)
     if (!old) return res.status(404).json({ error: 'College not found' })
-    const updated = await College.findByIdAndUpdate(req.params.id, req.body, { new: true })
+    const updated = await College.findByIdAndUpdate(req.params.id, pickCollegeFields(req.body), { new: true, runValidators: true })
     await logAudit({ req, action: 'EDIT_COLLEGE', resource: 'college', resourceId: req.params.id, before: { name: old.name, status: old.status }, after: { name: updated.name, status: updated.status } })
     res.json({ success: true, college: updated })
   } catch (err) { next(err) }
@@ -2824,7 +3018,7 @@ if (process.env.NODE_ENV !== 'test') {
     try {
       if (!token) throw new Error('No token')
       const jwt = await import('jsonwebtoken')
-      jwt.default.verify(token, process.env.ADMIN_JWT_SECRET)
+      jwt.default.verify(token, getAdminSecret())
       console.log('[WS] Admin connected:', socket.id)
       socket.join('admins')
     } catch {
@@ -2886,6 +3080,25 @@ if (process.env.NODE_ENV !== 'test') {
 
   httpServer.listen(PORT, () => {
     console.log(`Skope server running on port ${PORT}`)
+  })
+
+  // Graceful shutdown for Render/container restarts
+  const shutdown = (signal) => {
+    console.log(`[Shutdown] Received ${signal}, closing server gracefully...`)
+    io.close(() => {
+      httpServer.close(async () => {
+        try {
+          if (mongoose.connection.readyState !== 0) await mongoose.connection.close()
+        } catch {}
+        process.exit(0)
+      })
+    })
+    setTimeout(() => process.exit(1), 10000).unref()
+  }
+  process.on('SIGTERM', () => shutdown('SIGTERM'))
+  process.on('SIGINT', () => shutdown('SIGINT'))
+  process.on('unhandledRejection', (reason) => {
+    console.error('[UnhandledRejection]', reason)
   })
 }
 

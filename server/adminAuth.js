@@ -1,18 +1,9 @@
-// =============================================
-// SKOPE Admin JWT Authentication Middleware
-// =============================================
-// Verifies admin session tokens on all /api/admin/* routes
-// Role levels:
-//   founder    — Level 1: Full access
-//   analytics  — Level 2: Read-only user data & reports
-//   support    — Level 3: View & flag conversations
-//   content    — Level 4: College CRUD only
-// =============================================
-
 import jwt from 'jsonwebtoken'
 import AuditLog from '../models/AuditLog.js'
 
-const getAdminSecret = () => {
+export const ADMIN_COOKIE_NAME = 'skope_admin_session'
+
+export const getAdminSecret = () => {
   const secret = process.env.ADMIN_JWT_SECRET
   if (!secret) {
     if (process.env.NODE_ENV === 'production') {
@@ -21,6 +12,16 @@ const getAdminSecret = () => {
     return 'skope-admin-secret-change-in-prod'
   }
   return secret
+}
+
+export function getAdminCookieOptions(maxAgeMs = 60 * 60 * 1000) {
+  return {
+    httpOnly: true,
+    secure: process.env.NODE_ENV === 'production',
+    sameSite: 'lax',
+    path: '/',
+    maxAge: maxAgeMs
+  }
 }
 
 // Role hierarchy (higher = more access)
@@ -32,14 +33,21 @@ const ROLE_LEVELS = {
 }
 
 /**
- * Authenticate admin JWT. Attaches req.admin = { email, role, displayName }
+ * Authenticate admin JWT from Bearer header OR HttpOnly cookie.
  */
 export function authenticateAdmin(req, res, next) {
   const authHeader = req.headers['authorization']
-  if (!authHeader || !authHeader.startsWith('Bearer ')) {
+  let token = null
+  if (authHeader && authHeader.startsWith('Bearer ')) {
+    token = authHeader.slice(7).trim()
+  } else if (req.cookies?.[ADMIN_COOKIE_NAME]) {
+    token = req.cookies[ADMIN_COOKIE_NAME]
+  }
+
+  if (!token) {
     return res.status(401).json({ error: 'Admin authentication required' })
   }
-  const token = authHeader.slice(7)
+
   try {
     const decoded = jwt.verify(token, getAdminSecret())
     req.admin = decoded
@@ -54,8 +62,6 @@ export function authenticateAdmin(req, res, next) {
 
 /**
  * Require a minimum role level.
- * Usage: requireRole('analytics') — allows analytics, founder
- * Usage: requireRole('founder') — allows only founder
  */
 export function requireRole(minRole) {
   return (req, res, next) => {
@@ -81,7 +87,6 @@ export function signAdminToken(payload) {
 
 /**
  * Log an audit event to AuditLog collection.
- * Call this after every destructive or modifying admin action.
  */
 export async function logAudit({ req, action, resource, resourceId = null, before = null, after = null, details = {} }) {
   try {
@@ -101,7 +106,6 @@ export async function logAudit({ req, action, resource, resourceId = null, befor
       ipAddress
     })
   } catch (err) {
-    // Never let audit logging crash a real request
     console.error('[AuditLog] Failed to write log entry:', err.message)
   }
 }

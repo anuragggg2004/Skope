@@ -44,4 +44,6 @@ const FeedbackSchema = new mongoose.Schema({
   }
 }, { timestamps: true })
 
+FeedbackSchema.index({ status: 1, priority: 1, createdAt: -1 })
+
 export default mongoose.model('Feedback', FeedbackSchema)
